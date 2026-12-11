@@ -1,10 +1,10 @@
 /* The car's neural network in a small panel: what it senses on the left, what it does on the
    right. Bright lines carry a signal right now: amber pushes the next neuron on, blue holds it back. */
 class BrainPanel {
-  static INPUTS = ["Road ahead", "Road right", "Speed", "Red light", "Yellow light", "Green light", "Stop sign", "Car ahead", "Give way", "Limit 30", "Limit 50", "Limit 70", "Person", "Motorway", "Depot"];
-  static OUTPUTS = ["Gas", "Left", "Right", "Brake"];
+  static INPUTS = ["Road ahead", "Road right", "Speed", "Red light", "Yellow light", "Green light", "Stop sign", "Car ahead", "Give way", "Limit 30", "Limit 50", "Limit 70", "Person", "Motorway", "Arrow left", "Arrow ahead", "Arrow right", "Must go left", "Must go ahead", "Must go right", "Depot"];
+  static OUTPUTS = ["Gas", "Left", "Right", "Brake", "Left lane", "Right lane"];
   static WIDTH = 330;
-  static HEIGHT = 244;
+  static HEIGHT = 290;
   static ON = "255, 196, 84";
   static OFF = "92, 160, 255";
 
@@ -84,7 +84,7 @@ class BrainPanel {
     const levels = car.brain.levels;
     const start = person ? 108 : 88;
     const layers = [levels[0].inputs, ...levels.map((l) => l.outputs)].map((values, n, all) => {
-      const x = lerp(start, W - 62, n / (all.length - 1));
+      const x = lerp(start, W - (person ? 62 : 82), n / (all.length - 1));
       const few = n == all.length - 1;
       return values.map((v, i) => ({
         x,

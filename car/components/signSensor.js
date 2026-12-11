@@ -11,6 +11,7 @@ function signsOf(world) {
     const front = scale(m.directionVector, -1); // the way you drive when you can read it
     if (m instanceof Stop) signs.push({ kind: "stop", line: [m.border.p1, m.border.p2], front });
     if (m instanceof SpeedLimit) signs.push({ kind: "limit", line: m.board, front, limit: m.limit, pieces: m.pieces });
+    if (m instanceof LaneArrow) signs.push({ kind: "arrow", line: m.board, front, marking: m });
     if (m instanceof Light) {
       const side = scale(perpendicular(m.directionVector), m.width / 2);
       signs.push({ kind: "light", line: [add(m.center, side), subtract(m.center, side)], front, marking: m });
@@ -51,8 +52,8 @@ class SignSensor {
     this.carHit = null;
     const inFront = cars.filter((c) => {
       if (!c.polygon || Math.cos(c.angle - car.angle) <= 0.4) return false;
-      // on the motorway: only those in its own lane
-      return !car.fast || !c.fast || Math.abs((c.x - car.x) * Math.cos(car.angle) - (c.y - car.y) * Math.sin(car.angle)) < 36;
+      // on the motorway and on wide roads: only those in its own lane
+      return !((car.fast && c.fast) || (car.wide && c.wide)) || Math.abs((c.x - car.x) * Math.cos(car.angle) - (c.y - car.y) * Math.sin(car.angle)) < 36;
     });
     if (!inFront.length) return;
     for (let i = 0; i < 11; i++) {
@@ -98,10 +99,21 @@ class SignSensor {
       for (const s of inReach) {
         if (s.kind == "limit") continue;
         const t = getIntersection(ray[0], ray[1], s.line[0], s.line[1]);
-        if (t && t.offset < wall) this.hits.push({ ray: i, kind: s.kind, color: s.marking ? s.marking.state : null, x: t.x, y: t.y, away: t.offset * SIGHT });
+        if (t && t.offset < wall) this.hits.push({ ray: i, kind: s.kind, color: s.kind == "light" ? s.marking.state : null, sign: s, x: t.x, y: t.y, away: t.offset * SIGHT });
       }
     }
     this.#remember();
+    this.#readArrows();
+  }
+
+  // the arrow on its own lane, remembered until the junction
+  #readArrows() {
+    const { car } = this;
+    if (!car.wide) return (this.arrows = null);
+    const hits = this.hits.filter((h) => h.kind == "arrow");
+    // (one of its own lane: not of the lane next to it)
+    const own = hits.filter(({ sign: { marking: m } }) => Math.abs((m.center.x - car.x) * Math.cos(car.angle) - (m.center.y - car.y) * Math.sin(car.angle)) < 24);
+    if (own.length) this.arrows = own.reduce((a, b) => (b.away < a.away ? b : a)).sign.marking.ways;
   }
 
   // speed limits stand next to the road, so for those it has a few rays to the right
@@ -114,7 +126,7 @@ class SignSensor {
       const to = { x: from.x - Math.sin(a) * 230, y: from.y - Math.cos(a) * 230 };
       for (const s of signs) {
         if (s.kind != "limit") continue;
-        if (s.pieces && car.nav && !s.pieces.has(car.nav.piece)) continue; // it is for another road
+        if (s.pieces && car.nav && !s.pieces.has(car.nav.piece) && !s.pieces.has(car.nav.nextPiece)) continue; // it is for another road
         const t = getIntersection(from, to, s.line[0], s.line[1]);
         if (t && (!this.limitHit || t.offset < this.limitHit.offset)) this.limitHit = { ...t, limit: s.limit };
       }
@@ -135,7 +147,7 @@ class SignSensor {
       const aside = Math.abs((p.x - car.x) * fy - (p.y - car.y) * fx);
       if (ahead < 10 || ahead > SIGHT || aside > 110) continue;
       // still at the kerb, and too close to stop for anyway: drive on, they'll wait
-      if (p.state == "kerb" && ahead < 110 && car.speed > 0.4) continue;
+      if (p.state == "kerb" && ahead < (car.speed > 0.4 ? 110 : 45)) continue;
       if (!this.person || ahead < this.person.away) this.person = { x: p.x, y: p.y, away: ahead };
     }
   }
@@ -176,6 +188,9 @@ class SignSensor {
       ...[30, 50, 70].map((l) => (this.limit == l ? 1 : 0)), // the speed limit, from the last sign it saw
       this.person ? close(this.person) : 0, // somebody crossing the road
       this.limit == 120 ? 1 : 0, // the motorway
+      // a wide road: what the arrow on its lane says, and where the sat nav wants to go
+      ...["left", "straight", "right"].map((w) => (this.arrows && this.arrows.includes(w) ? 1 : 0)),
+      ...["left", "straight", "right"].map((w) => (car.goal == w ? 1 : 0)),
       // (trucks) the bay of the depot it has to stop at
       car.bay != null && car.bay > -60 ? Math.max(0, close({ away: Math.max(0, car.bay) })) : 0,
     ];
@@ -191,7 +206,7 @@ class SignSensor {
       if (!hit) continue;
       const k = Math.max(0, hit.away - (hit.kind == "light" ? 14 : 0)) / hit.away;
       const end = [lerp(ray[0].x, hit.x, k), lerp(ray[0].y, hit.y, k)];
-      const color = hit.kind == "stop" ? (this.stopped ? colors.green : colors.red) : colors[hit.color];
+      const color = hit.kind == "arrow" ? "#fff" : hit.kind == "stop" ? (this.stopped ? colors.green : colors.red) : colors[hit.color];
       ctx.strokeStyle = ctx.fillStyle = color;
       ctx.globalAlpha = 0.75;
       ctx.lineWidth = 2;
@@ -228,6 +243,7 @@ function brokeRule(car, signs) {
   const hy = -Math.cos(car.angle);
   for (const s of signs) {
     if (Math.abs(s.line[0].x - car.x) > 120 || Math.abs(s.line[0].y - car.y) > 120) continue;
+    if (s.kind == "arrow" || s.kind == "limit") continue;
     if (s.front.x * hx + s.front.y * hy < 0.7) continue;
     if (!polysIntersect(car.polygon, s.line)) continue;
     onLine = s;

@@ -93,6 +93,8 @@ class Car {
         this.controls.left = outputs[1];
         this.controls.right = outputs[2];
         this.controls.reverse = outputs[3];
+        this.controls.laneLeft = outputs[4];
+        this.controls.laneRight = outputs[5];
         // it taps the brake all the time to hold its speed: only show the brake lights when it means it
         this.offGas = outputs[0] ? 0 : (this.offGas || 0) + 1;
       }

@@ -37,19 +37,109 @@ class SpeedLimit {
   }
 }
 
+// the arrow on a lane of a wide road: `ways` is a list of left, straight and right
+class LaneArrow {
+  constructor(center, directionVector, ways) {
+    Object.assign(this, { center, directionVector, ways, type: "arrow" });
+    const side = scale(perpendicular(directionVector), 20);
+    this.board = [add(center, side), subtract(center, side)];
+  }
+
+  draw(ctx) {
+    const { directionVector: d, ways } = this;
+    ctx.save();
+    ctx.translate(this.center.x, this.center.y);
+    ctx.rotate(Math.atan2(-d.y, -d.x) + Math.PI / 2); // up: the way you drive
+    ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.fillRect(-2.5, 2, 5, 36);
+    if (ways.includes("straight")) {
+      ctx.fillRect(-2.5, -26, 5, 30);
+      ctx.beginPath();
+      ctx.moveTo(-9, -22);
+      ctx.lineTo(0, -44);
+      ctx.lineTo(9, -22);
+      ctx.fill();
+    }
+    for (const [way, s] of [["left", -1], ["right", 1]]) {
+      if (!ways.includes(way)) continue;
+      ctx.beginPath();
+      ctx.moveTo(-s * 2.5, 8);
+      ctx.lineTo(s * 10, -5);
+      ctx.lineTo(s * 10, -12);
+      ctx.lineTo(s * 21, -2);
+      ctx.lineTo(s * 10, 9);
+      ctx.lineTo(s * 10, 2);
+      ctx.lineTo(s * 2.5, 13);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+// a traffic light that hangs over its lane, on a pole next to the road
+class HangingLight extends Light {
+  constructor(center, directionVector, width, height, pole) {
+    super(center, directionVector, width, height);
+    this.pole = pole;
+  }
+
+  // on the road there is only the line to stop at
+  draw(ctx) {
+    const side = scale(perpendicular(this.directionVector), this.width / 2 - 1);
+    const on = add(this.center, scale(this.directionVector, 26));
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 7;
+    ctx.lineCap = "butt";
+    ctx.beginPath();
+    ctx.moveTo(on.x + side.x, on.y + side.y);
+    ctx.lineTo(on.x - side.x, on.y - side.y);
+    ctx.stroke();
+  }
+
+  // and over the cars
+  drawAbove(ctx) {
+    const { pole, center } = this;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#2f343b";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(pole.x, pole.y);
+    ctx.lineTo(center.x, center.y);
+    ctx.stroke();
+    ctx.fillStyle = "#2f343b";
+    ctx.beginPath();
+    ctx.arc(pole.x, pole.y, 7, 0, 7);
+    ctx.fill();
+    const side = scale(perpendicular(this.directionVector), this.width);
+    const lamp = (t) => add(center, scale(side, 0.5 - t));
+    ctx.strokeStyle = "#15181d";
+    ctx.lineWidth = 17;
+    ctx.beginPath();
+    ctx.moveTo(lamp(0.2).x, lamp(0.2).y);
+    ctx.lineTo(lamp(0.8).x, lamp(0.8).y);
+    ctx.stroke();
+    for (const [state, t, on, off] of [["green", 0.2, "#1dff6a", "#0b3f1c"], ["yellow", 0.5, "#ffd21f", "#4a3c08"], ["red", 0.8, "#ff3b30", "#4a100c"]]) {
+      ctx.fillStyle = this.state == state ? on : off;
+      ctx.beginPath();
+      ctx.arc(lamp(t).x, lamp(t).y, 6, 0, 7);
+      ctx.fill();
+    }
+  }
+}
+
 function placeSigns(world, map) {
-  world.markings = world.markings.filter((m) => !(m instanceof Stop || m instanceof Light || m instanceof Yield || m instanceof SpeedLimit || m.extra));
+  world.markings = world.markings.filter((m) => !(m instanceof Stop || m instanceof Light || m instanceof Yield || m instanceof SpeedLimit || m instanceof LaneArrow || m.extra));
   const crossings = world.markings.filter((m) => m instanceof Crossing);
   const BACK = 85; // how far before the middle of the junction you stop
 
   const junctions = [...map.arms.keys()].filter((j) => map.arms.get(j).length > 2 && !map.free.has(j) && !map.merges.has(j));
-  const lonely = (j) => junctions.every((k) => k == j || distance(map.points[k], map.points[j]) > 350);
+  const lonely = (j) => !map.big(j) && junctions.every((k) => k == j || distance(map.points[k], map.points[j]) > 350);
 
   // the place to stop on the road from `arm` to junction `j`; null when you'd see it too late
   const stopPlace = (arm, j) => {
     if (!map.drives(arm, j)) return null;
     const along = map.heading(arm, j);
-    let back = BACK;
+    let back = BACK + (map.big(j) ? 50 : 0);
     for (const c of crossings) {
       const v = subtract(map.points[j], c.center);
       const d = dot(v, along);
@@ -81,7 +171,9 @@ function placeSigns(world, map) {
     const along = map.heading(a, b);
     // a stop sign's line is painted 25 px in front of its middle
     const center = Kind == Stop ? subtract(p, scale(along, 25)) : p;
-    world.markings.push(new Kind(center, scale(along, -1), world.roadWidth / 2, 50));
+    const marking = new Kind(center, scale(along, -1), world.roadWidth / 2, 50);
+    world.markings.push(marking);
+    return marking;
   };
 
   // lights at a random half of the junctions that have room for them, signs at the others
@@ -94,8 +186,34 @@ function placeSigns(world, map) {
     const arms = map.arms.get(j);
     const places = arms.map((a) => stopPlace(a, j));
 
+    // a junction of wide roads: lights over every lane, the same for all lanes of a road
+    if (map.big(j)) {
+      arms.forEach((a, i) => {
+        if (!places[i]) return;
+        const { a: from, b: to, back } = places[i];
+        const h = map.heading(from, to);
+        const right = new Point(-h.y, h.x);
+        const wide = map.wide.has(RoadMap.key(from, to));
+        const at = add(map.points[to], scale(h, -back));
+        const pole = add(at, scale(right, wide ? 112 : 62));
+        for (const off of wide ? [75, 25] : [25]) {
+          const light = new HangingLight(add(at, scale(right, off)), scale(h, -1), world.roadWidth / 2, 18, pole);
+          Object.assign(light, { arm: a, j, junction: map.points[j] });
+          world.markings.push(light);
+        }
+        if (!wide) return;
+        const len = map.length(from, to);
+        map.arrows(from, to).forEach((ways, lane) => {
+          // one arrow per lane, well before the junction: there is still room to change lanes after it
+          for (const d of [back + 200]) {
+            if (d < len - 90) world.markings.push(new LaneArrow(add(add(map.points[to], scale(h, -d)), scale(right, lane ? 75 : 25)), scale(h, -1), ways));
+          }
+        });
+      });
+      continue;
+    }
     if (withLights.has(j)) {
-      places.forEach((s) => put(Light, s));
+      places.forEach((s, i) => Object.assign(put(Light, s), { arm: arms[i], j, junction: map.points[j] }));
       continue;
     }
     let side = arms;
@@ -140,7 +258,7 @@ function placeSigns(world, map) {
       if (length < 350) continue;
       const choices = length > 900 && turns < 0.6 ? [70, 70, 50, 30] : [50, 50, 30];
       const key = RoadMap.key(road[0], road[1]);
-      const limit = map.motorway.has(key) ? 120 : map.ramps.has(key) ? 50 : map.yards.has(key) ? 30 : choices[Math.floor(Math.random() * choices.length)];
+      const limit = map.wide.has(key) ? 50 : map.motorway.has(key) ? 120 : map.ramps.has(key) ? 50 : map.yards.has(key) ? 30 : choices[Math.floor(Math.random() * choices.length)];
       for (const way of [road, back]) {
         if (!ends.has(way[0]) || !map.drives(way[0], way[1])) continue; // a dead end, or no entry
         if (limit == 120 && map.free.has(way[0]) && !map.motorwayEnds.includes(way[0])) continue; // you are on it already
@@ -149,7 +267,7 @@ function placeSigns(world, map) {
           const len = map.length(way[i], way[i + 1]);
           if (left < len) {
             const h = map.heading(way[i], way[i + 1]);
-            const p = add(map.lane(way[i], way[i + 1], left), scale(new Point(-h.y, h.x), 50));
+            const p = add(map.lane(way[i], way[i + 1], left), scale(new Point(-h.y, h.x), map.wide.has(key) ? 100 : 50));
             world.markings.push(new SpeedLimit(p, scale(h, -1), limit, way));
             break;
           }
@@ -164,7 +282,7 @@ function placeSigns(world, map) {
         const h = map.heading(road[i], road[i + 1]);
         const center = add(map.points[road[i]], scale(h, len * (0.4 + Math.random() * 0.2)));
         if (!farFrom(center, 330) || world.markings.some((m) => distance(m.center, center) < 260 && !(m instanceof SpeedLimit))) continue;
-        const crossing = new Crossing(center, h, world.roadWidth, 50);
+        const crossing = new Crossing(center, h, world.roadWidth + (map.wide.has(key) ? 100 : 0), 50);
         crossing.extra = true;
         world.markings.push(crossing);
       }

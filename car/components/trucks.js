@@ -141,6 +141,15 @@ class Delivery {
 
   // the next depot, and the way there from the road a -> b
   plan(map, a, b) {
+    if (this.again) {
+      const { depot, load } = this.again;
+      this.again = null;
+      const found = Route.shortest(map, a, b, depot);
+      if (found) {
+        this.trips.push({ depot, load, a: found.way.at(-2) ?? b, b: found.way.at(-1) });
+        return found.way;
+      }
+    }
     const last = this.trips.at(-1);
     const load = last ? !last.load : !this.loaded;
     const taken = this.others.map((o) => o.trips[0] && o.trips[0].depot);
@@ -155,6 +164,12 @@ class Delivery {
       }
     }
     return null;
+  }
+
+  // the way it was going is off: to the same depot, but along another road
+  replan() {
+    this.again = this.trips[0];
+    this.trips = [];
   }
 
   // standing at the bay: load or unload. True while it is busy

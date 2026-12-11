@@ -114,6 +114,8 @@ class Scenery {
     const lakes = [];
     for (const { i } of spots) {
       const center = this.#place(i);
+      const { centre } = this.world;
+      if (centre && center.x > centre.x0 - 300 && center.x < centre.x1 + 300 && center.y > centre.y0 - 200 && center.y < centre.y1 + 300) continue;
       if (lakes.some((l) => distance(l.center, center) < 1300)) continue;
       const r = Math.min(this.room[i], 400);
       const s = hash(i, 9) * 6.28;

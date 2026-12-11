@@ -22,13 +22,17 @@ class Junctions {
       const here = pos.find((p) => p.j == j);
       // past it, or stopped in front of it for a light or a sign after all
       const stopped = here && here.away > 60 && Math.abs(car.speed) < 0.2 && !this.#ready(car, here.away);
-      if (!here || here.away < -Junctions.CLEAR - (car.trailer ? 75 : 0) || stopped || car.damaged) this.#release(j, car);
+      // (and never for one it is far away from, or one it stands still in for a long time)
+      const lost = distance(car, this.map.points[j]) > 420 || car.still > 300;
+      if (lost || !here || here.away < -Junctions.CLEAR - (this.map.big(j) ? 50 : 0) - (car.trailer ? 75 : 0) || stopped || car.damaged) this.#release(j, car);
     }
     car.wait = null;
-    const next = pos.find((p) => p.away > -25);
+    const next = (car.next = pos.find((p) => p.away > -25));
     if (!next || car.damaged) return;
     const merge = this.map.merges.has(next.j);
-    const { ASK, LINE } = merge ? Junctions.MERGE : Junctions;
+    const big = this.map.big(next.j) ? 50 : 0;
+    const ASK = (merge ? Junctions.MERGE : Junctions).ASK + big;
+    const LINE = (merge ? Junctions.MERGE : Junctions).LINE + big;
     if (next.away > ASK || (nav.pass && nav.pass.on)) return;
     // joining the motorway: the cars on it go first
     const joins = merge && !this.map.motorway.has(RoadMap.key(next.from, next.j));
@@ -39,7 +43,7 @@ class Junctions {
     // behind another car: only with enough room not to have to stop halfway
     // whoever has it stands waiting for the next junction: no use waiting for each other
     const jam = now && car.still > 150 && [...now.cars].every((c) => c.wait != null && Math.abs(c.speed) < 0.05);
-    const follow = now && now.from == next.from && [...now.cars].every((c) => distance(c, car) > Junctions.GAP);
+    const follow = now && now.from == next.from && [...now.cars].every((c) => distance(c, car) > Junctions.GAP || (car.wide && c.wide && c.nav.lane != nav.lane)); // (or next to it, in the other lane)
     if ((!now || follow || jam) && clear && this.#ready(car, next.away)) {
       if (now) now.cars.add(car);
       else this.busy.set(next.j, { from: next.from, cars: new Set([car]) });
@@ -77,6 +81,48 @@ class Junctions {
   }
 }
 
+/* The traffic lights: one road at a time is green, and only roads with somebody waiting. Green lasts longer while more cars come. */
+class SmartLights {
+  static GREEN = [210, 420]; // frames: at least, at most
+  static YELLOW = 120;
+  static RED = 70; // everybody waits a moment, so the junction is empty
+
+  constructor(markings) {
+    const places = new Map();
+    for (const m of markings) {
+      if (!(m instanceof Light) || m.j === undefined) continue;
+      if (!places.has(m.junction)) places.set(m.junction, { j: m.j, arms: new Map(), now: 0, phase: "green", frames: 0 });
+      const { arms } = places.get(m.junction);
+      arms.set(m.arm, [...(arms.get(m.arm) || []), m]);
+    }
+    this.places = [...places.values()];
+  }
+
+  update(cars) {
+    for (const p of this.places) {
+      const arms = [...p.arms.keys()];
+      const waiting = (arm) => cars.some(({ next }) => next && next.j == p.j && next.from == arm && next.away > -60 && next.away < 480);
+      p.frames++;
+      if (p.phase == "green") {
+        const others = arms.some((a, i) => i != p.now && waiting(a));
+        const [least, most] = SmartLights.GREEN;
+        if (others && p.frames > least && (p.frames > most || !waiting(arms[p.now]))) [p.phase, p.frames] = ["yellow", 0];
+      } else if (p.phase == "yellow") {
+        if (p.frames > SmartLights.YELLOW) [p.phase, p.frames] = ["red", 0];
+      } else if (p.frames > SmartLights.RED) {
+        for (let k = 1; k <= arms.length; k++) {
+          const i = (p.now + k) % arms.length;
+          if (k < arms.length && !waiting(arms[i])) continue;
+          p.now = i;
+          break;
+        }
+        [p.phase, p.frames] = ["green", 0];
+      }
+      arms.forEach((a, i) => p.arms.get(a).forEach((light) => (light.state = i == p.now ? p.phase : "red")));
+    }
+  }
+}
+
 /* All the cars in town, each with a brain, a route and eyes of its own. */
 class Town {
   static PEOPLE = 120;
@@ -85,6 +131,7 @@ class Town {
     Object.assign(this, { world, map, signs, carInfos });
     this.depots = world.depots || [];
     this.junctions = new Junctions(map);
+    this.lights = new SmartLights(world.markings);
     this.cars = [];
     const footpaths = new Footpaths(world);
     // what people had better walk around
@@ -108,7 +155,7 @@ class Town {
       if (!truck) {
         // a car has no business at a depot: without that sense
         const { inputs, weights } = car.brain.levels[0];
-        while (inputs.length > 14) inputs.pop(), weights.pop();
+        while (inputs.length > 20) inputs.pop(), weights.pop();
       }
       Object.assign(car, { nav, info, color, truck, still: 0, downtime: 0, level: 0, gone: 0 });
       if (truck) car.trailer = new Trailer(car);
@@ -155,6 +202,33 @@ class Town {
     else if (left < 700) car.wait = Math.max(0, left - 500); // the end comes close: slow down and fit in behind
   }
 
+  // on a wide road: the neural network picks a lane, here is where it gets there
+  #pickLane(car) {
+    const { nav } = car;
+    nav.keepLane(car);
+    if (nav.shift) {
+      car.signal = nav.shift.lane ? "right" : "left";
+      return;
+    }
+    const want = car.controls.laneLeft ? 0 : car.controls.laneRight ? 1 : nav.lane;
+    const junction = nav.lanesAhead(car);
+    if (want == nav.lane || !junction || junction.away < 480) return;
+    car.signal = want ? "right" : "left";
+    if (Math.abs(car.speed) < 0.6) return;
+    // look in the mirror first
+    const sin = Math.sin(car.angle);
+    const cos = Math.cos(car.angle);
+    const free = this.cars.every((c) => {
+      if (c == car || distance(c, car) > 300 || Math.cos(c.angle - car.angle) < 0.5) return true;
+      const [dx, dy] = [c.x - car.x, c.y - car.y];
+      const ahead = -dx * sin - dy * cos;
+      const right = dx * cos - dy * sin;
+      if (ahead > 190 || ahead < -150) return true;
+      return !c.nav.shift && (want ? right < 18 : right > -18);
+    });
+    if (free) nav.changeLane(car, want);
+  }
+
   remove(car) {
     this.junctions.forget(car);
     this.cars.splice(this.cars.indexOf(car), 1);
@@ -162,12 +236,20 @@ class Town {
 
   update() {
     const trailers = this.cars.filter((c) => c.trailer).map((c) => c.trailer);
+    this.lights.update(this.cars);
     for (const p of this.people) p.update([...this.cars, ...trailers], this.people);
     for (const car of this.cars) {
+      // off the road it thought it was on (it took another way at a junction): where is it?
+      if (car.nav.lost(car)) car.nav.relocate(car);
       const borders = car.nav.update(car);
       this.junctions.update(car, car.nav, this.cars);
       car.signal = car.nav.signal(car);
       this.#overtake(car);
+      car.wide = this.map.wide.has(car.nav.piece);
+      const lanes = car.wide && car.nav.lanesAhead(car);
+      car.goal = lanes ? lanes.turn : null;
+      if (car.wide) this.#pickLane(car);
+      else car.nav.shift = null;
       car.above = this.map.byBridge(car.nav.piece); // drawn over the bridge, so also while driving up
       car.level = this.map.bridges.has(car.nav.piece) ? 1 : 0; // on the bridge or under it
       car.fast = this.map.motorway.has(car.nav.piece);

@@ -143,7 +143,7 @@ class Footpaths {
     for (const c of world.markings.filter((m) => m instanceof Crossing)) {
       const across = perpendicular(normalize(c.directionVector));
       const ends = [1, -1].map((side) => {
-        const kerb = add(c.center, scale(across, side * 64));
+        const kerb = add(c.center, scale(across, side * (c.width / 2 + 14)));
         const spots = this.paths.map((path) => ({ path, kerb, crossing: c, ...path.nearest(kerb) }));
         return spots.sort((a, b) => a.away - b.away)[0];
       });

@@ -16,7 +16,8 @@ class TownRenderer {
     const ordinary = TownRenderer.ordinaryRoads(world); // (the motorway is drawn on its own: motorway.js)
     this.motorway = new MotorwayRenderer(world);
     this.trucks = new TruckRenderer(world.depots || [], TownRenderer.#raised);
-    this.lanes = TownRenderer.#without(ordinary, world, world.oneWay).map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
+    this.lanes = TownRenderer.#without(ordinary, world, world.oneWay, world.wides).map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
+    this.downtown = new Downtown(world);
     this.borders = world.roadBorders.map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
     this.markings = world.markings
       .filter((m) => !(m instanceof Start))
@@ -72,7 +73,7 @@ class TownRenderer {
     });
     const lengths = points.map((p, i) => distance(p, points[(i + 1) % 4]));
     const ridge = [average(points[0], points[1]), average(points[2], points[3])];
-    const item = { house: true, points, middle, normals, lengths, ridge, height: b.height, ...TownRenderer.houseColors(b) };
+    const item = { house: true, points, middle, normals, lengths, ridge, height: b.height, tower: b.tower, ...TownRenderer.houseColors(b), ...(b.tower ? Downtown.colors(points[0]) : {}) };
     return TownRenderer.#boxed(item, points);
   }
 
@@ -139,6 +140,13 @@ class TownRenderer {
     return segments.filter((s) => !not.has(key(index.get(s.p1), index.get(s.p2))));
   }
 
+  static #isWide(world, s) {
+    const { points } = world.graph;
+    const key = (a, b) => [a, b].map((p) => p.x + " " + p.y).sort().join();
+    world.wideOnes ||= new Set((world.wides || []).map(([a, b]) => key(points[a], points[b])));
+    return world.wideOnes.has(key(s.p1, s.p2));
+  }
+
   static ordinaryRoads(world) {
     return TownRenderer.#without(world.graph.segments, world, world.motorways, world.ramps, world.bridges);
   }
@@ -161,10 +169,11 @@ class TownRenderer {
       for (let k = 0; k < count; k++) {
         const side = (k + i) % 2 ? 1 : -1;
         const on = add(s.p1, scale(d, (len * (k + 0.5)) / count));
-        const p = add(on, scale(n, side * 78));
+        const wide = TownRenderer.#isWide(world, s) ? 50 : 0;
+      const p = add(on, scale(n, side * (78 + wide)));
         if (posts.some((q) => distance(p, q) < 190)) continue;
-        if (segments.some((o) => o.distanceToPoint(p) < (along.includes(o) ? 74 : 110))) continue;
-        posts.push({ x: p.x, y: p.y, tip: add(on, scale(n, side * 40)) });
+        if (segments.some((o) => o.distanceToPoint(p) < (along.includes(o) ? 74 + (TownRenderer.#isWide(world, o) ? 50 : 0) : 110))) continue;
+        posts.push({ x: p.x, y: p.y, tip: add(on, scale(n, side * (40 + wide))) });
       }
     });
     return posts;
@@ -195,6 +204,7 @@ class TownRenderer {
 
     this.#drawGround(ctx);
     this.scenery.drawGround(ctx, view, near);
+    this.downtown.drawGround(ctx, near);
     this.scenery.drawBridges(ctx, near);
     this.trucks.drawYards(ctx, near);
     this.#drawRoads(ctx, seen);
@@ -211,6 +221,7 @@ class TownRenderer {
     for (const c of visible.cars) if (!c.above) this.#drawCar(ctx, c);
     this.motorway.drawBridges(ctx, near);
     for (const c of visible.cars) if (c.above) this.#drawCar(ctx, c);
+    for (const m of visible.markings) if (m instanceof HangingLight) m.drawAbove(ctx);
     for (const c of visible.cars) if (c.truck) this.trucks.drawBusy(ctx, c);
     this.trucks.drawDepots(ctx, near, eye);
     this.#drawLampPosts(ctx, visible.lamps, eye);
@@ -303,6 +314,7 @@ class TownRenderer {
     ctx.setLineDash([18, 16]);
     lines(this.lanes);
     ctx.setLineDash([]);
+    this.downtown.drawLines(ctx);
   }
 
   /* ---- shadows ---- */
@@ -333,7 +345,7 @@ class TownRenderer {
     const at = (p, up) => ({ x: p.x + x * up, y: p.y + y * up });
     const ring = (c, r, n) => Array.from({ length: n }, (_, k) => translate(c, (k / n) * Math.PI * 2, r));
     const points = i.house
-      ? [...i.points, ...i.points.map((p) => at(p, 75)), ...i.ridge.map((p) => at(p, 120))]
+      ? [...i.points, ...i.points.map((p) => at(p, i.tower ? 190 : 75)), ...(i.tower ? [] : i.ridge.map((p) => at(p, 120)))]
       : [...ring(i.center, 58, 12), ...ring(at(i.center, i.round ? 75 : 170), i.round ? 55 : 14, i.round ? 12 : 6)];
     i.shadowKey = key;
     return (i.shadow = TownRenderer.#hull(points));
@@ -499,15 +511,16 @@ class TownRenderer {
 
   // the outside of a house as seen from here: the walls that face you, and the roof
   #shape(b, eye) {
-    const top = b.points.map((p) => TownRenderer.#raised(p, eye, b.height * 0.6));
+    const top = b.points.map((p) => TownRenderer.#raised(p, eye, b.height * (b.tower ? 1 : 0.6)));
     const ridge = b.ridge.map((p) => TownRenderer.#raised(p, eye, b.height));
     const walls = [];
     b.points.forEach((p, i) => {
       if (dot(b.normals[i], subtract(eye, p)) <= 0) return;
       const j = (i + 1) % 4;
-      const gable = i == 0 ? ridge[0] : i == 2 ? ridge[1] : null;
+      const gable = b.tower ? null : i == 0 ? ridge[0] : i == 2 ? ridge[1] : null;
       walls.push({ i, quad: [p, b.points[j], top[j], top[i]], gable });
     });
+    if (b.tower) return { walls, roof: [{ quad: top, n: new Point(0, 0) }] };
     const roof = [
       { quad: [top[0], top[3], ridge[1], ridge[0]], n: b.normals[3] },
       { quad: [top[1], top[2], ridge[1], ridge[0]], n: b.normals[1] },
@@ -522,13 +535,16 @@ class TownRenderer {
   static #windows(b, { i, quad }) {
     const [a, c, d, e] = quad;
     const at = (u, v) => lerp2D(lerp2D(a, c, u), lerp2D(e, d, u), v);
-    const count = Math.max(1, Math.round(b.lengths[i] / 50));
-    const du = 0.24 / count;
+    const count = Math.max(1, Math.round(b.lengths[i] / (b.tower ? 34 : 50)));
+    const du = (b.tower ? 0.36 : 0.24) / count;
     const out = [];
-    for (const [row, v] of [0.14, 0.59].entries()) {
+    const floors = b.tower ? Math.round(b.height / 42) : 0;
+    const rows = b.tower ? Array.from({ length: floors }, (_, k) => (k + 0.2) / floors) : [0.14, 0.59];
+    const high = b.tower ? 0.6 / floors : 0.27;
+    for (const [row, v] of rows.entries()) {
       for (let k = 0; k < count; k++) {
         const u = (k + 0.5) / count;
-        out.push({ quad: [at(u - du, v), at(u + du, v), at(u + du, v + 0.27), at(u - du, v + 0.27)], id: i * 31 + row * 7 + k });
+        out.push({ quad: [at(u - du, v), at(u + du, v), at(u + du, v + high), at(u - du, v + high)], id: i * 31 + row * (b.tower ? 13 : 7) + k });
       }
     }
     return out;
@@ -550,14 +566,15 @@ class TownRenderer {
       ctx.fill();
       ctx.stroke();
       wall.windows = TownRenderer.#windows(b, wall);
-      ctx.fillStyle = "#5c7386";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
-      ctx.lineWidth = 2;
+      ctx.fillStyle = b.glass || "#5c7386";
+      ctx.strokeStyle = b.tower ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.75)";
+      ctx.lineWidth = b.tower ? 1 : 2;
       ctx.beginPath();
       for (const win of wall.windows) TownRenderer.#trace(ctx, win.quad);
       ctx.stroke();
       ctx.fill();
     }
+    if (b.tower) return Downtown.drawRoof(ctx, b);
     for (const { quad, n } of b.shape.roof) {
       const k = lit(n, 0.74, 1.1);
       ctx.fillStyle = rgb(b.roof, k);

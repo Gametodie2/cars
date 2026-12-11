@@ -131,7 +131,7 @@ function step() {
   town.update();
   for (const car of [...town.cars]) {
     // crashed or hopelessly stuck: a moment to see what happened, then a new trip somewhere else
-    if (car.downtime < 150 && car.still < 2400) continue;
+    if (car.downtime < 150 && car.still < 3600) continue;
     town.remove(car);
     const fresh = town.add(car.color, car.info, car.truck);
     if (car == bestCar) bestCar = fresh || randomOf(town.cars);

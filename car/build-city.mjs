@@ -77,6 +77,21 @@ function city() {
     return HALF * k * k * (3 - 2 * k);
   };
 
+  /* ---- the centre: wide streets with two lanes each way, see downtown.js ----
+         A === B === C        === wide
+         |     |     |        --- ordinary
+         D === E --- F  */
+  const middle = at(4228, 6658);
+  const [A, B, C, E, F] = [[3340, 7500], [4268, 7500], [5200, 7500], [4309, 8350], [5220, 8350]].map((p) => point(...p));
+  road([A, B], "wide");
+  road([B, C], "wide");
+  road([A, ...[[3368, 8080], [3392, 8180], [3455, 8270], [3555, 8327], [3680, 8345]].map((p) => point(...p)), E], "wide");
+  road([E, F], "road");
+  road([C, F], "road");
+  road([at(3388, 6441), A], "road");
+  road([at(5099, 6810), C], "road");
+  road([F, at(6950, 8099)], "road");
+
   const INTERCHANGES = [
     { s: where(10890, 8600), road: at(9889, 7596) }, // where the road to the south east ended
     { s: where(4250, 9620), road: at(4228, 6658) }, // and a new road out of the middle of town
@@ -110,7 +125,11 @@ function city() {
     const K2 = point(...spot(s, -430));
     const b1 = point(...spot(s, 200));
     const b2 = point(...spot(s, -200));
-    road([town, K1], "road");
+    if (town == middle) {
+      road([town, B], "road");
+      road([B, E], "wide");
+      road([E, K1], "road");
+    } else road([town, K1], "road");
     road([K1, b1], "road");
     road([b1, b2], "bridge");
     road([b2, K2], "road");
@@ -188,7 +207,7 @@ function city() {
   /* ---- and the world around them ---- */
 
   const bases = depots.map((d) => new Polygon(d.yard));
-  const clear = (p, r) => added.every((s) => s.distanceToPoint(p) > r + (s.kind == "motorway" || s.kind == "ramp" ? 40 : 0)) && bases.every((b) => !b.containsPoint(p) && b.distanceToPoint(p) > r - 60);
+  const clear = (p, r) => added.every((s) => s.distanceToPoint(p) > r + ({ motorway: 40, ramp: 40, wide: 50 }[s.kind] || 0)) && bases.every((b) => !b.containsPoint(p) && b.distanceToPoint(p) > r - 60);
   const housesBefore = world.buildings.length;
   world.buildings = world.buildings.filter(({ base: { points: p } }) => [...p, average(p[0], p[2]), ...p.map((q, i) => average(q, p[(i + 1) % 4]))].every((q) => clear(q, 75)));
   world.trees = world.trees.filter((t) => clear(t.center, 140));
@@ -200,13 +219,67 @@ function city() {
     const c = add(average(s.p1, s.p2), scale(new Point(-d.y, d.x), k));
     if (clear(c, 140) && graph.segments.every((g) => g.distanceToPoint(c) > 150) && world.trees.every((t) => distance(t.center, c) > 160)) world.trees.push({ center: c });
   }
+
+  /* what stands in the centre */
+  const park = [[4420, 7650], [5110, 7650], [5128, 8260], [4452, 8260]].map(([x, y]) => new Point(x, y));
+  const plaza = [[3790, 7890], [4150, 7890], [4165, 8200], [3790, 8200]].map(([x, y]) => new Point(x, y));
+  const inPlace = (p, poly, more) => new Polygon(poly).containsPoint(p) || new Polygon(poly).distanceToPoint(p) < more;
+  world.buildings = world.buildings.filter(({ base: { points: p } }) => !p.some((q) => inPlace(q, park, 30) || inPlace(q, plaza, 30)));
+  world.trees = world.trees.filter((t) => !(t.center.x > 3000 && t.center.x < 5600 && t.center.y > 7100 && t.center.y < 8750));
+  // buildings in a row along the road from p to q, on its right-hand side
+  let seed = 0;
+  const row = (p, q, { edge = 100, depth = 150, tower = false, sizes = [170, 220, 150, 250], from = 190, to = 190 }) => {
+    const h = normalize(subtract(q, p));
+    const n = new Point(-h.y, h.x);
+    const end = distance(p, q) - to;
+    for (let u = from; ; ) {
+      const len = sizes[Math.floor(hash(++seed) * sizes.length)];
+      if (u + len > end) break;
+      const v = edge + (tower ? 78 : 62) + hash(seed + 40) * 14;
+      const deep = depth + hash(seed + 80) * 30;
+      const corner = (a, b) => add(add(p, scale(h, a)), scale(n, b));
+      const base = new Polygon([corner(u, v), corner(u, v + deep), corner(u + len, v + deep), corner(u + len, v)]);
+      const { points: c } = base;
+      const around = [...c, average(c[0], c[2]), ...c.map((q, i) => average(q, c[(i + 1) % 4]))];
+      const free = around.every((q) => clear(q, 75) && graph.segments.every((s) => s.distanceToPoint(q) > 85) && !inPlace(q, park, 20) && !inPlace(q, plaza, 20)) && world.buildings.every((b) => !b.base.intersectsPoly(base) && distance(average(b.base.points[0], b.base.points[2]), average(c[0], c[2])) > 120);
+      if (free) world.buildings.push({ base, height: tower ? 170 + hash(seed + 120) * 110 : 200, tower });
+      u += free ? len + 26 + hash(seed + 160) * 30 : 20;
+    }
+  };
+  const D = new Point(3400, 8350);
+  const tall = { tower: true };
+  row(B, A, tall); // the north side
+  row(C, B, tall);
+  row(A, B, { ...tall, depth: 110 }); // around the square
+  row(D, A, { ...tall, from: 330, depth: 120 });
+  row(A, D, { ...tall, to: 330 }); // the west side
+  row(E, D, { ...tall, to: 380 }); // the south side
+  row(F, E, { ...tall, edge: 50 });
+  row(F, C, { ...tall, edge: 50 }); // the east side
+  row(C, F, { ...tall, edge: 50 });
+  row(E, F, { ...tall, edge: 50 });
+  // and a second row behind those
+  for (const [p, q, more] of [[B, A], [C, B], [A, D, { to: 100 }], [E, D], [F, E], [F, C], [B, middle], [middle, B]]) row(p, q, { ...tall, edge: 300, from: 120, to: 120, ...more });
+  const house = { edge: 50, sizes: [170, 190, 150], depth: 130, from: 150, to: 200 };
+  for (const [p, q] of [[at(3388, 6441), A], [at(5099, 6810), C], [F, at(6950, 8099)], [middle, B]]) row(p, q, house), row(q, p, { ...house, from: 200, to: 150 });
+  // trees in the park
+  const pond = { x: 4780, y: 7950, r: 125 };
+  for (let i = 0; i < 400; i++) {
+    const c = new Point(4420 + hash(i + 2000) * 710, 7650 + hash(i + 3000) * 610);
+    const inside = new Polygon(park);
+    if (!inside.containsPoint(c) || inside.distanceToPoint(c) < 60 || distance(c, pond) < pond.r + 105 || Math.abs(c.x - pond.x) < 60 || Math.abs(c.y - pond.y) < 60) continue;
+    if (world.trees.every((t) => distance(t.center, c) > 125)) world.trees.push({ center: c });
+  }
+
   // motorway, ramps and bridges are drawn on their own (renderer.js), the rest is ordinary road
   const ordinary = graph.segments.filter((s) => !["motorway", "ramp", "bridge"].includes(s.kind));
   const slip = new Set(graph.segments.filter((s) => s.kind == "ramp").flatMap((s) => [s.p1, s.p2]));
   const envelopes = () => ordinary.map((s) => {
     // at a slip road the pavement stops a bit earlier, or it would stick out on the other side
-    const cut = (p, q) => (slip.has(p) && s.kind != "yard" ? add(p, scale(normalize(subtract(q, p)), 42)) : p);
-    const e = new Envelope(new Segment(cut(s.p1, s.p2), cut(s.p2, s.p1)), world.roadWidth, world.roadRoundness);
+    // and where a wide road ends at a narrow one, or it would stick out there
+    const wides = (p) => graph.segments.filter((o) => o.kind == "wide" && (o.p1 == p || o.p2 == p)).length;
+    const cut = (p, q) => (s.kind == "wide" && wides(p) == 1 ? add(p, scale(normalize(subtract(q, p)), 50)) : slip.has(p) && s.kind != "yard" ? add(p, scale(normalize(subtract(q, p)), 42)) : p);
+    const e = new Envelope(new Segment(cut(s.p1, s.p2), cut(s.p2, s.p1)), world.roadWidth + (s.kind == "wide" ? 100 : 0), world.roadRoundness);
     e.skeleton = s;
     return e;
   });
@@ -235,11 +308,14 @@ function city() {
     "// made by build-city.mjs",
     `const world = World.load(${JSON.stringify(info, short)});`,
     "// pairs of points of the graph: pieces of road of a special kind",
-    ...["motorway", "ramp", "bridge", "yard"].map((k) => `world.${k}s = ${JSON.stringify(kinds(k))};`),
+    ...["motorway", "ramp", "bridge", "yard", "wide"].map((k) => `world.${k}s = ${JSON.stringify(kinds(k))};`),
     "// and those you may only drive from the first to the second",
     `world.oneWay = ${JSON.stringify(oneWay.map((e) => e.map((p) => graph.points.indexOf(p))))};`,
     "// the end of the motorway: where it turns into an ordinary road",
     `world.motorwayEnds = ${JSON.stringify([north, west].map((p) => graph.points.indexOf(p)))};`,
+    "// the tall buildings in the centre, and the park and the square there",
+    `for (const i of ${JSON.stringify(world.buildings.map((b, i) => (b.tower ? i : -1)).filter((i) => i >= 0))}) world.buildings[i].tower = true;`,
+    `world.centre = ${JSON.stringify({ x0: 2900, y0: 7050, x1: 5650, y1: 8800, park: park.map(xy), plaza: plaza.map(xy), pond })};`,
     `world.depots = ${JSON.stringify(depots.map((d) => ({ ...d, p: graph.points.indexOf(d.p), q: graph.points.indexOf(d.q) })), short)};`,
     "",
   ].join("\n");
