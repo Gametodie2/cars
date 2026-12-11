@@ -3,13 +3,12 @@ const networkCanvas = document.getElementById("networkCanvas");
 const miniMapCanvas = document.getElementById("miniMapCanvas");
 const dashboardCanvas = document.getElementById("dashboardCanvas");
 
-// ?embed=1 (inside an iframe) or a narrow screen: drop the network panel, keep the drive
+// ?embed=1 (inside an iframe) or a narrow screen: the network panel starts closed
 const params = new URLSearchParams(location.search);
 const EMBED = params.has("embed") || window.self !== window.top;
 const OLD = params.has("old"); // ?old: how it was, to compare with
 const DPR = () => (OLD ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 document.body.classList.toggle("old", OLD);
-var view3d = null; // the 3D view, once somebody asks for it (view3d.js)
 var viewport; // assigned below; layout() may run before it exists
 const isNarrow = () => EMBED || window.innerWidth < 760;
 
@@ -24,9 +23,9 @@ function layout() {
     canvas.style.width = w + "px";
     canvas.style.height = h + "px";
   };
-  const w = window.innerWidth - (narrow ? 0 : 330);
+  const w = window.innerWidth - (OLD && !narrow ? 330 : 0);
   const h = window.innerHeight;
-  fit(networkCanvas, narrow ? 0 : 300, h);
+  fit(networkCanvas, OLD && !narrow ? 300 : 0, h);
   fit(carCanvas, w, h);
   const hud = narrow ? Math.max(120, Math.min(170, Math.round(window.innerHeight * 0.26))) : 240;
   dashboardCanvas.width = dashboardCanvas.height = Math.round(hud * Math.min(window.devicePixelRatio || 1, 2));
@@ -35,7 +34,6 @@ function layout() {
     viewport.center = new Point(w / 2, h / 2);
     viewport.dpr = dpr;
   }
-  if (view3d) view3d.resize(carCanvas.offsetLeft, w, h, dpr);
 }
 layout();
 miniMapCanvas.width = 250;
@@ -54,7 +52,10 @@ const miniMap = new MiniMap(miniMapCanvas, world.graph, 200, DPR());
 // lights and stop signs at random junctions, and a town full of cars that each pick their own way
 // (signs.js, navigator.js, traffic.js)
 const roadMap = new RoadMap(world.graph);
+world.tunnels = OLD ? [] : Tunnel.find(world, roadMap);
 placeSigns(world, roadMap);
+// no new zebra crossings where you would not see people coming
+world.markings = world.markings.filter((m) => !(m.extra && world.tunnels.some((t) => t.covers(m.center, 180))));
 const town = new Town(world, roadMap, signsOf(world), [carInfo, { ...carInfo, brain: secondBrain }]);
 const TRAFFIC = isNarrow() ? 16 : 24;
 const COLORS = ["#e23b3b", "#f2c230", "#f5f5f5", "#1c1c1e", "#8e44ad", "#e67e22", "#16a085", "#7f8c8d"];
@@ -70,41 +71,16 @@ const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 14
 const scenery = OLD ? null : new Scenery(world);
 const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
 if (scenery) miniMap.addWater(scenery);
+const brainPanel = OLD ? null : new BrainPanel(document.getElementById("brain"), !isNarrow());
 const bigMap = OLD ? null : new BigMap(world, miniMap);
 
-/* ---- 3D, and the buttons ---- */
+/* ---- buttons ---- */
 
-let in3D = false;
-const button3D = document.getElementById("view3d");
-async function toggle3D() {
-  if (OLD || button3D.disabled) return;
-  if (!view3d) {
-    button3D.disabled = true;
-    try {
-      const { View3D } = await import("./view3d.js"); // three.js only loads when you ask for it
-      view3d = new View3D({ world, daylight, lamps: renderer.lamps, scenery });
-      carCanvas.after(view3d.canvas);
-      layout();
-      button3D.disabled = false;
-    } catch (e) {
-      console.error(e);
-      button3D.textContent = "No 3D here";
-      return;
-    }
-  }
-  in3D = !in3D;
-  view3d.canvas.hidden = !in3D;
-  carCanvas.style.visibility = in3D ? "hidden" : "";
-  button3D.textContent = in3D ? "2D" : "3D";
-}
-button3D.addEventListener("click", toggle3D);
 document.getElementById("dayNight").addEventListener("click", () => daylight.toggle());
 window.addEventListener("keydown", (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key == "3") toggle3D();
-  if (e.key == "n" || e.key == "N") daylight.toggle();
+  if (e.key.toLowerCase() == "n") daylight.toggle();
 });
-if (params.get("view") == "3d") toggle3D();
 
 /* ---- the clockwork ---- */
 
@@ -169,18 +145,15 @@ function drawFrame(time, seconds) {
   viewport.offset.x = -bestCar.x;
   viewport.offset.y = -bestCar.y;
   const viewPoint = scale(viewport.getOffset(), -1);
-  if (in3D) {
-    view3d.draw({ cars: town.cars, people: town.people, bestCar, seconds });
-  } else {
-    viewport.reset();
-    if (OLD) world.draw(carCtx, viewPoint, false);
-    else renderer.draw(carCtx, viewport, { cars: town.cars, people: town.people, bestCar, dpr: viewport.dpr });
-  }
+  viewport.reset();
+  if (OLD) world.draw(carCtx, viewPoint, false);
+  else renderer.draw(carCtx, viewport, { cars: town.cars, people: town.people, bestCar, dpr: viewport.dpr });
   miniMap.update(viewPoint, town.cars);
   if (bigMap) bigMap.draw(town.cars, bestCar);
   dashboard.car = bestCar;
   dashboard.update(seconds);
 
+  if (brainPanel) brainPanel.draw(bestCar, seconds);
   if (networkCanvas.width) {
     const dpr = DPR();
     networkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -200,7 +173,7 @@ function measure(time, work) {
   if (time - tally.from < 500) return;
   if (!stats.hidden) {
     const fps = (tally.frames * 1000) / (time - tally.from);
-    const view = OLD ? "old" : in3D ? "3D" : "new";
+    const view = OLD ? "old" : "new";
     stats.textContent = `${view}  ${fps.toFixed(0)} fps  ${(tally.work / tally.frames).toFixed(2)} ms per frame`;
   }
   Object.assign(tally, { from: time, frames: 0, work: 0 });

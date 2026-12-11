@@ -14,9 +14,9 @@ class Scenery {
     this.river = this.#findRiver();
     this.banks = this.river.length ? Scenery.#strip(this.river, (i) => this.#riverWidth(i)) : [];
     this.bridges = this.#findBridges();
-    world.trees = world.trees.filter((t) => !this.wet(t.center, 75));
+    world.trees = world.trees.filter((t) => !this.wet(t.center, 75) && !world.tunnels.some((h) => h.covers(t.center, 70)));
     const spared = world.buildings.filter(({ base: { points: p } }) =>
-      [...p, average(p[0], p[2]), ...p.map((q, i) => average(q, p[(i + 1) % 4]))].every((q) => !this.wet(q, 35))
+      [...p, average(p[0], p[2]), ...p.map((q, i) => average(q, p[(i + 1) % 4]))].every((q) => !this.wet(q, 35) && !world.tunnels.some((h) => h.covers(q, 25)))
     );
     this.rehoused = world.buildings.length - spared.length;
     world.buildings = spared;
@@ -65,9 +65,13 @@ class Scenery {
       for (let i = 0; i < 4; i++) stamp(this.house, p[i], p[(i + 1) % 4], 125);
       stamp(this.house, p[0], p[2], 125);
     }
+    this.hill = new Uint8Array(size);
+    for (const { line } of this.world.tunnels) {
+      for (let i = 0; i < line.length - 1; i++) stamp(this.hill, line[i], line[i + 1], 330);
+    }
     // two sweeps over the grid: steps to the nearest house or road
     const room = (this.room = new Float32Array(size).fill(1e6));
-    for (let i = 0; i < size; i++) if (this.house[i] || this.road[i]) room[i] = 0;
+    for (let i = 0; i < size; i++) if (this.house[i] || this.road[i] || this.hill[i]) room[i] = 0;
     const look = (i, x, y, ox, oy) => {
       const [nx, ny] = [x + ox, y + oy];
       if (nx < 0 || ny < 0 || nx >= this.cols || ny >= this.rows) return;
@@ -187,7 +191,7 @@ class Scenery {
           const k = ny * this.cols + nx;
           // some ground is softer than other: that makes it wind
           const soft = 1 + 1.6 * (1 + Math.sin(nx * 0.21 + 1.3 * Math.sin(ny * 0.16)) * Math.cos(ny * 0.19));
-          const step = Math.hypot(ox, oy) * (soft + (this.road[k] ? 5 : 0) + (this.house[k] ? 5 : 0) + (taken.has(k) ? 30 : 0));
+          const step = Math.hypot(ox, oy) * (soft + (this.road[k] ? 5 : 0) + (this.house[k] ? 5 : 0) + (this.hill[k] ? 100 : 0) + (taken.has(k) ? 30 : 0));
           if (c + step >= cost[k]) continue;
           cost[k] = c + step;
           from[k] = i;

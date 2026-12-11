@@ -19,7 +19,8 @@ class TownRenderer {
       .filter((m) => !(m instanceof Start))
       .map((m) => boxed({ marking: m }, m.poly ? m.poly.points : [m.center]));
     this.items = [...world.buildings.map((b) => this.#house(b)), ...world.trees.map((t) => this.#tree(t))];
-    this.lamps = TownRenderer.lampPosts(world);
+    this.lamps = TownRenderer.lampPosts(world).filter((l) => !world.tunnels.some((t) => t.covers(l, 25)));
+    this.tunnels = new TunnelRenderer(world.tunnels, TownRenderer.#raised);
     this.lightMap = document.createElement("canvas");
     this.carImage = new Image();
     this.carImage.src = "./assets/images/car.png";
@@ -175,12 +176,16 @@ class TownRenderer {
     this.scenery.drawGround(ctx, view, near);
     this.#drawRoads(ctx, seen);
     this.scenery.drawBridges(ctx, near);
+    this.tunnels.look(bestCar);
+    this.tunnels.drawInside(ctx, near, (c) => this.#glow(c));
     for (const m of visible.markings) m.draw(ctx);
     this.#drawShadows(ctx, visible);
+    this.tunnels.drawShadows(ctx, near, this.daylight.shadow);
     for (const p of visible.people) p.draw(ctx);
     this.#drawSenses(ctx, bestCar);
     for (const c of visible.cars) this.#drawCar(ctx, c);
     this.#drawLampPosts(ctx, visible.lamps, eye);
+    this.tunnels.drawHills(ctx, near, eye);
     for (const i of items) {
       if (i.house) this.#drawHouse(ctx, i, eye);
       else this.#drawTree(ctx, i, eye);
@@ -589,13 +594,17 @@ class TownRenderer {
       g.globalAlpha = dark;
       for (const l of visible.lamps) this.#spot(g, l.tip, "255, 205, 130", 170);
       for (const c of visible.cars) {
-        if (c.damaged) continue;
+        if (c.damaged || this.tunnels.tunnels.some((t) => t.lit < 0.5 && t.holds(c))) continue;
         g.save();
         g.translate(c.x, c.y);
         g.rotate(-c.angle);
         g.drawImage(this.#headlights(), -180, -368, 360, 360);
         g.restore();
         this.#spot(g, c, "150, 160, 190", 55); // or you would lose the car itself in the dark
+      }
+      for (const t of this.tunnels.tunnels) {
+        g.globalAlpha = dark * t.lit;
+        if (t.lit > 0.05) for (let i = 2; i < t.line.length; i += 4) this.#spot(g, t.line[i], "255, 190, 110", 130);
       }
       // lamps shine on the ground, not on the roofs
       g.globalCompositeOperation = "source-over";

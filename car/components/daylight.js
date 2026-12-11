@@ -1,5 +1,5 @@
 /* The time of day: one day lasts four minutes. Everything that depends on it (the colour of the
-   light, shadows, whether the lamps are on) is worked out here, for the 2D and the 3D view alike. */
+   light, shadows, whether the lamps are on) is worked out here. */
 class Daylight {
   static DAY = 240; // seconds
   // hour -> colour of the light

@@ -2,6 +2,7 @@
    or pinch to zoom. The town drives on underneath. */
 class BigMap {
   constructor(world, miniMap) {
+    this.tunnels = world.tunnels;
     this.miniMap = miniMap; // has the shapes of the roads and the water
     this.points = world.graph.points;
     this.dialog = document.getElementById("bigMap");
@@ -145,6 +146,22 @@ class BigMap {
     ctx.stroke(this.houses);
     road(132, "#8d9299", 6);
     road(100, "#ffffff", 4);
+
+    for (const t of this.tunnels) {
+      const hill = new Path2D();
+      t.foot.forEach((p) => hill.lineTo(p.x, p.y));
+      ctx.fillStyle = "#8fa56c";
+      ctx.fill(hill);
+      ctx.setLineDash([60, 50]);
+      ctx.lineCap = "butt";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      ctx.lineWidth = 70;
+      ctx.beginPath();
+      for (const p of t.line) ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineCap = "round";
+    }
 
     // where your car is going
     const { route, at } = bestCar.nav;

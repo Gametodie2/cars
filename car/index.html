@@ -15,10 +15,14 @@
       <button onclick="discard()">🗑️</button>
     </div> -->
     <div id="viewButtons">
-      <button id="view3d" title="Switch between the map and 3D (key 3)">3D</button>
       <button id="dayNight" title="Day or night (key N)">Day / night</button>
     </div>
     <div id="stats" hidden></div>
+    <section id="brain" aria-label="The car's neural network">
+      <button title="Show or hide the neural network (key B)"><span>The car's brain</span></button>
+      <canvas></canvas>
+      <p></p>
+    </section>
     <canvas id="networkCanvas"></canvas>
     <canvas id="miniMapCanvas"></canvas>
     <canvas id="dashboardCanvas"></canvas>
@@ -81,6 +85,8 @@
     <script src="./components/traffic.js"></script>
 
     <script src="./components/daylight.js"></script>
+    <script src="./components/tunnels.js"></script>
+    <script src="./components/brainPanel.js"></script>
     <script src="./components/scenery.js"></script>
     <script src="./components/sceneryRenderer.js"></script>
     <script src="./components/bigMap.js"></script>
