@@ -228,7 +228,7 @@ function city() {
     buildings: world.buildings.map((b) => ({ base: poly(b.base), height: b.height })),
     trees: world.trees.map((t) => ({ center: xy(t.center) })),
     laneGuides: [],
-    markings: world.markings.map((m) => ({ ...m })),
+    markings: world.markings.filter((m) => m.type != "target").map((m) => ({ ...m })),
   };
   const kinds = (k) => graph.segments.filter((s) => s.kind == k).map((s) => [graph.points.indexOf(s.p1), graph.points.indexOf(s.p2)]);
   return [
