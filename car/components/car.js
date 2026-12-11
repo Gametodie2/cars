@@ -61,12 +61,15 @@ class Car {
     this.sensor.raySpread = info.sensor.raySpread;
   }
 
-  update(roadBorders, traffic, signs = []) {
+  update(roadBorders, traffic, signs = [], people = []) {
     if (!this.damaged) {
       this.#move();
       this.fittness += this.speed;
       this.polygon = this.#createPolygon();
       this.damaged = this.#assessDamage(roadBorders, traffic);
+      if (!this.damaged && people.some((p) => p.state == "walks" && distance(p, this) < 60 && inPolygon(p, this.polygon))) {
+        this.damaged = this.hitPerson = true;
+      }
       // driving through red, or past a stop line without stopping, ends the run like hitting a wall
       if (!this.damaged && signs.length) {
         this.ran = brokeRule(this, signs);
@@ -81,6 +84,7 @@ class Car {
       // what its eyes see of lights and stop signs (components/signSensor.js)
       this.eyes.look(roadBorders, signs);
       this.eyes.lookForCars(traffic);
+      this.eyes.lookForPeople(people);
       if (this.brain.levels[0].inputs.length > offsets.length) offsets.push(...this.eyes.inputs());
       const outputs = NeuralNetwork.feedForward(offsets, this.brain);
 
@@ -164,11 +168,13 @@ class Car {
 
     if (this.speed != 0) {
       const flip = this.speed > 0 ? 1 : -1;
+      // it turns slower when it drives slower, so a bend has the same shape at any speed
+      const turn = 0.03 * Math.max(0.4, Math.min(1.3, Math.abs(this.speed) / 1.58));
       if (this.controls.left) {
-        this.angle += 0.03 * flip;
+        this.angle += turn * flip;
       }
       if (this.controls.right) {
-        this.angle -= 0.03 * flip;
+        this.angle -= turn * flip;
       }
     }
 

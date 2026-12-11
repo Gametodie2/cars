@@ -10,7 +10,7 @@ class RoadMap {
       .map((s) => [id(s.p1), id(s.p2)].sort((x, y) => x - y))
       .filter((e) => e[0] != e[1] && !seen.has(e.join()) && seen.add(e.join()));
     this.arms = RoadMap.#links(edges); // every road, dead ends too: what is at each point
-    // two roads that overlap without being connected, and a corner too tight for two cars: closed
+    // two roads that overlap without being connected, and two corners too tight for two cars: closed
     edges = edges.filter((e) => !e.some((i) => CLOSED.some((c) => distance(c, this.points[i]) < 20)));
     for (let before = -1; before != edges.length; ) {
       before = edges.length;
@@ -55,7 +55,7 @@ class RoadMap {
   }
 }
 const LANE_OFFSET = 25;
-const CLOSED = [{ x: 1355, y: 6352 }, { x: 1340, y: 6133 }, { x: 1713, y: 5200 }];
+const CLOSED = [{ x: 1355, y: 6352 }, { x: 1340, y: 6133 }, { x: 1713, y: 5200 }, { x: 1254, y: 2246 }];
 
 class Navigator {
   static AHEAD = 1000; // how far ahead (px) the route is planned: further than the rays and signs reach

@@ -4,8 +4,39 @@
    eyes see.
      - traffic lights: on every side of the junction
      - stop signs: a T-junction's side road stops for the through road; a crossroads is an all-way stop */
+class SpeedLimit {
+  constructor(center, directionVector, limit) {
+    Object.assign(this, { center, directionVector, limit, type: "limit" });
+    const side = scale(perpendicular(directionVector), 16);
+    this.board = [add(center, side), subtract(center, side)];
+  }
+
+  draw(ctx) {
+    ctx.save();
+    ctx.translate(this.center.x, this.center.y);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.3)";
+    ctx.beginPath();
+    ctx.arc(3, 4, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#d52b1e";
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.beginPath();
+    ctx.arc(0, 0, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#111";
+    ctx.font = "800 15px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(this.limit, 0, 1);
+    ctx.restore();
+  }
+}
+
 function placeSigns(world, map) {
-  world.markings = world.markings.filter((m) => !(m instanceof Stop || m instanceof Light || m instanceof Yield));
+  world.markings = world.markings.filter((m) => !(m instanceof Stop || m instanceof Light || m instanceof Yield || m instanceof SpeedLimit || m.extra));
   const crossings = world.markings.filter((m) => m instanceof Crossing);
   const BACK = 85; // how far before the middle of the junction you stop
 
@@ -51,7 +82,7 @@ function placeSigns(world, map) {
   };
 
   // lights at a random half of the junctions that have room for them, signs at the others
-  const suited = junctions.filter((j) => lonely(j) && map.arms.get(j).every((a) => stopPlace(a, j)));
+  const suited = junctions.filter((j) => map.arms.get(j).length == 3 && lonely(j) && map.arms.get(j).every((a) => stopPlace(a, j)));
   suited.sort(() => Math.random() - 0.5);
   const withLights = new Set(suited.slice(0, Math.ceil(suited.length * 0.6)));
 
@@ -76,6 +107,59 @@ function placeSigns(world, map) {
     for (const a of side) {
       const s = places[arms.indexOf(a)];
       if (s) put(Stop, s);
+    }
+  }
+
+  const farFrom = (p, r) => junctions.every((j) => distance(map.points[j], p) > r);
+  for (const c of crossings) c.atJunction = !farFrom(c.center, 260);
+
+  // every road between two junctions gets a speed limit, with a sign on the right where you drive in
+  const done = new Set();
+  for (const j of junctions) {
+    for (const first of map.arms.get(j)) {
+      if (done.has(j + ">" + first)) continue;
+      const road = [j, first];
+      while (map.arms.get(road.at(-1)).length == 2) {
+        const on = map.arms.get(road.at(-1)).find((p) => p != road.at(-2));
+        if (on === undefined || road.includes(on)) break;
+        road.push(on);
+      }
+      const back = [...road].reverse();
+      done.add(j + ">" + first).add(back[0] + ">" + back[1]);
+      let length = 0;
+      let turns = 0; // the sharpest bend
+      for (let i = 0; i < road.length - 1; i++) {
+        length += map.length(road[i], road[i + 1]);
+        if (i) turns = Math.max(turns, Math.acos(Math.min(1, dot(map.heading(road[i - 1], road[i]), map.heading(road[i], road[i + 1])))));
+      }
+      if (length < 350) continue;
+      const choices = length > 900 && turns < 0.6 ? [70, 70, 50, 30] : [50, 50, 30];
+      const limit = choices[Math.floor(Math.random() * choices.length)];
+      for (const way of [road, back]) {
+        if (map.arms.get(way[0]).length < 3) continue; // a dead end
+        let left = 150; // this far after the junction
+        for (let i = 0; i < way.length - 1; i++) {
+          const len = map.length(way[i], way[i + 1]);
+          if (left < len) {
+            const h = map.heading(way[i], way[i + 1]);
+            const p = add(map.lane(way[i], way[i + 1], left), scale(new Point(-h.y, h.x), 50));
+            world.markings.push(new SpeedLimit(p, scale(h, -1), limit));
+            break;
+          }
+          left -= len;
+        }
+      }
+      // and on a long straight piece there may be a zebra crossing
+      for (let i = 0; i < road.length - 1; i++) {
+        const len = map.length(road[i], road[i + 1]);
+        if (len < 420 || Math.random() < 0.25) continue;
+        const h = map.heading(road[i], road[i + 1]);
+        const center = add(map.points[road[i]], scale(h, len * (0.4 + Math.random() * 0.2)));
+        if (!farFrom(center, 330) || world.markings.some((m) => distance(m.center, center) < 260 && !(m instanceof SpeedLimit))) continue;
+        const crossing = new Crossing(center, h, world.roadWidth, 50);
+        crossing.extra = true;
+        world.markings.push(crossing);
+      }
     }
   }
 }

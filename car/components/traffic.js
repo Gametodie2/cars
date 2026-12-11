@@ -57,7 +57,7 @@ class Junctions {
     if (eyes.carHit && eyes.carHit.away < away - 40) return false;
     const light = eyes.nearest("light");
     if (light && light.color == "red" && light.away < 250) return false;
-    if (light && light.color == "yellow" && light.away < 250 && (light.away > 66 || car.speed < 1)) return false;
+    if (light && light.color == "yellow" && light.away < 250 && (light.away > 66 || car.speed < 0.5)) return false;
     const stop = eyes.nearest("stop");
     return !(stop && !eyes.stopped && stop.away < 250);
   }
@@ -69,10 +69,15 @@ class Junctions {
 
 /* All the cars in town, each with a brain, a route and eyes of its own. */
 class Town {
+  static PEOPLE = 120;
+
   constructor(world, map, signs, carInfos) {
     Object.assign(this, { world, map, signs, carInfos });
     this.junctions = new Junctions(map);
     this.cars = [];
+    const footpaths = new Footpaths(world);
+    this.people = [];
+    for (let i = 0; i < Town.PEOPLE && footpaths.doors.length; i++) this.people.push(new Person(footpaths, walkerBrain));
   }
 
   // a new car somewhere with nobody near
@@ -96,11 +101,12 @@ class Town {
   }
 
   update() {
+    for (const p of this.people) p.update(this.cars);
     for (const car of this.cars) {
       const borders = car.nav.update(car);
       this.junctions.update(car, car.nav);
       car.signal = car.nav.signal(car);
-      car.update(borders, this.cars.filter((c) => c != car && distance(c, car) < 500), this.signs);
+      car.update(borders, this.cars.filter((c) => c != car && distance(c, car) < 500), this.signs, this.people);
       car.still = Math.abs(car.speed) < 0.05 ? car.still + 1 : 0;
       if (car.damaged) car.downtime++;
     }

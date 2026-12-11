@@ -61,6 +61,7 @@ function animate(time) {
     const fresh = town.add(car.color, car.info);
     if (car == bestCar) bestCar = fresh || randomOf(town.cars);
   }
+  world.people = town.people;
   world.cars = town.cars;
   world.bestCar = bestCar;
 

@@ -41,6 +41,7 @@ class Dashboard {
     this.#drawSigns(ctx);
     this.#drawPedals(ctx);
     this.#drawIndicators(ctx);
+    this.#drawLimit(ctx);
   }
 
   #paintFace(scale) {
@@ -174,6 +175,32 @@ class Dashboard {
     }
   }
 
+  // the speed limit it remembers: a small sign, and a mark on the dial
+  #drawLimit(ctx) {
+    const { limit } = this.car.eyes;
+    const a = Dashboard.#at(limit);
+    ctx.strokeStyle = "#ff4d4d";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "butt";
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 95, Math.sin(a) * 95);
+    ctx.lineTo(Math.cos(a) * 112, Math.sin(a) * 112);
+    ctx.stroke();
+    ctx.fillStyle = "#d52b1e";
+    ctx.beginPath();
+    ctx.arc(0, -47, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(0, -47, 9.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#111";
+    ctx.font = `800 10px ${Dashboard.FONT}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(limit, 0, -46.5);
+  }
+
   #drawIndicators(ctx) {
     for (const [side, s] of [["left", -1], ["right", 1]]) {
       const lit = this.car.signal == side && Car.blink();
@@ -181,13 +208,13 @@ class Dashboard {
       ctx.shadowColor = "#3ddc84";
       ctx.shadowBlur = lit ? 12 : 0;
       ctx.beginPath();
-      ctx.moveTo(s * 36, -46);
-      ctx.lineTo(s * 24, -55);
-      ctx.lineTo(s * 24, -50);
-      ctx.lineTo(s * 13, -50);
-      ctx.lineTo(s * 13, -42);
-      ctx.lineTo(s * 24, -42);
-      ctx.lineTo(s * 24, -37);
+      ctx.moveTo(s * 40, -46);
+      ctx.lineTo(s * 28, -55);
+      ctx.lineTo(s * 28, -50);
+      ctx.lineTo(s * 17, -50);
+      ctx.lineTo(s * 17, -42);
+      ctx.lineTo(s * 28, -42);
+      ctx.lineTo(s * 28, -37);
       ctx.fill();
     }
     ctx.shadowBlur = 0;

@@ -10,6 +10,7 @@ function signsOf(world) {
   for (const m of world.markings) {
     const front = scale(m.directionVector, -1); // the way you drive when you can read it
     if (m instanceof Stop) signs.push({ kind: "stop", line: [m.border.p1, m.border.p2], front });
+    if (m instanceof SpeedLimit) signs.push({ kind: "limit", line: m.board, front, limit: m.limit });
     if (m instanceof Light) {
       const side = scale(perpendicular(m.directionVector), m.width / 2);
       signs.push({ kind: "light", line: [add(m.center, side), subtract(m.center, side)], front, marking: m });
@@ -31,6 +32,7 @@ class SignSensor {
     this.hits = [];
     this.stood = 0; // frames it has been standing at the stop line it sees
     this.stopped = false; // its memory: "I have already stopped for the line I see"
+    this.limit = 50; // its memory too: the last speed limit it saw (in town it is 50)
     this.unseen = 0; // frames since it last saw a stop line
   }
 
@@ -67,6 +69,7 @@ class SignSensor {
       (s) => Math.abs(s.line[0].x - car.x) < SIGHT + 60 && Math.abs(s.line[0].y - car.y) < SIGHT + 60 &&
         s.front.x * heading.x + s.front.y * heading.y > 0.7
     );
+    this.#lookAside(inReach);
     this.rays = [];
     this.hits = [];
     for (let i = 0; i < SignSensor.RAYS; i++) {
@@ -83,11 +86,46 @@ class SignSensor {
         if (t && t.offset < wall) wall = t.offset;
       }
       for (const s of inReach) {
+        if (s.kind == "limit") continue;
         const t = getIntersection(ray[0], ray[1], s.line[0], s.line[1]);
         if (t && t.offset < wall) this.hits.push({ ray: i, kind: s.kind, color: s.marking ? s.marking.state : null, x: t.x, y: t.y, away: t.offset * SIGHT });
       }
     }
     this.#remember();
+  }
+
+  // speed limits stand next to the road, so for those it has a few rays to the right
+  #lookAside(signs) {
+    const { car } = this;
+    this.limitHit = null;
+    for (let i = 0; i < 6; i++) {
+      const a = car.angle - lerp(0.18, 0.7, i / 5);
+      const from = { x: car.x, y: car.y };
+      const to = { x: car.x - Math.sin(a) * 230, y: car.y - Math.cos(a) * 230 };
+      for (const s of signs) {
+        if (s.kind != "limit") continue;
+        const t = getIntersection(from, to, s.line[0], s.line[1]);
+        if (t && (!this.limitHit || t.offset < this.limitHit.offset)) this.limitHit = { ...t, limit: s.limit };
+      }
+    }
+    if (this.limitHit) this.limit = this.limitHit.limit;
+  }
+
+  /* people on (or about to step onto) the road in front of it: how far ahead they are */
+  lookForPeople(people) {
+    const { car } = this;
+    const fx = -Math.sin(car.angle);
+    const fy = -Math.cos(car.angle);
+    this.person = null;
+    for (const p of people) {
+      if (!p.onRoad) continue;
+      const ahead = (p.x - car.x) * fx + (p.y - car.y) * fy;
+      const aside = Math.abs((p.x - car.x) * fy - (p.y - car.y) * fx);
+      if (ahead < 10 || ahead > SIGHT || aside > 110) continue;
+      // still at the kerb, and too close to stop for anyway: drive on, they'll wait
+      if (p.state == "kerb" && ahead < 110 && car.speed > 0.4) continue;
+      if (!this.person || ahead < this.person.away) this.person = { x: p.x, y: p.y, away: ahead };
+    }
   }
 
   nearest(kind) {
@@ -123,6 +161,8 @@ class SignSensor {
       stop && !this.stopped ? close(stop) : 0, // goes quiet once it has stopped for this line
       this.carHit ? close(this.carHit) : 0, // a car in front of it
       car.wait == null ? 0 : close({ away: Math.max(0, car.wait) }), // someone else has the junction: how close its waiting line is
+      ...[30, 50, 70].map((l) => (this.limit == l ? 1 : 0)), // the speed limit, from the last sign it saw
+      this.person ? close(this.person) : 0, // somebody crossing the road
     ];
   }
 
@@ -149,16 +189,17 @@ class SignSensor {
       ctx.arc(...end, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (this.carHit) {
+    for (const hit of [this.carHit, this.person, this.limitHit]) {
+      if (!hit) continue;
       ctx.strokeStyle = ctx.fillStyle = "#fff";
       ctx.globalAlpha = 0.6;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(this.car.x, this.car.y);
-      ctx.lineTo(this.carHit.x, this.carHit.y);
+      ctx.lineTo(hit.x, hit.y);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(this.carHit.x, this.carHit.y, 3.5, 0, Math.PI * 2);
+      ctx.arc(hit.x, hit.y, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();

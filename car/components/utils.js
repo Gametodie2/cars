@@ -51,3 +51,13 @@ function getRandomColor() {
   const hue = 290 + Math.random() * 260;
   return "hsl(" + hue + ", 100%, 60%)";
 }
+
+
+// is point p inside this (convex) polygon?
+function inPolygon(p, poly) {
+  const turn = poly.map((a, i) => {
+    const b = poly[(i + 1) % poly.length];
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) > 0;
+  });
+  return turn.every((t) => t == turn[0]);
+}

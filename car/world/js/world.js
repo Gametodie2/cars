@@ -25,6 +25,7 @@ class World {
     this.markings = [];
 
     this.cars = [];
+    this.people = [];
     this.bestCar = null;
 
     this.frameCount = 0;
@@ -279,6 +280,10 @@ class World {
   draw(ctx, viewPoint, showStartMarkings = true, renderRadius = 2000) {
     this.#updateLights();
 
+    // footpaths first, wider than the road that goes on top
+    for (const env of this.envelopes) {
+      env.draw(ctx, { fill: "#d9d4c7", stroke: "#d9d4c7", lineWidth: 56, join: "round" });
+    }
     for (const env of this.envelopes) {
       env.draw(ctx, { fill: "#BBB", stroke: "#BBB", lineWidth: 15 });
     }
@@ -296,6 +301,9 @@ class World {
 
     for (const car of this.cars) {
       if (car != this.bestCar && distance(car, viewPoint) < renderRadius) car.draw(ctx);
+    }
+    for (const p of this.people) {
+      if (distance(p, viewPoint) < renderRadius) p.draw(ctx);
     }
     if (this.bestCar) {
       this.bestCar.draw(ctx, true);
