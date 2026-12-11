@@ -1,103 +1,220 @@
+/* The instrument cluster: a speedometer plus what the network sees (lights, stop signs)
+   and what it does (its four outputs). Laid out on a 240 x 240 grid, drawn at screen resolution. */
 class Dashboard {
-  constructor(canvas, car, size) {
+  constructor(canvas, car) {
     this.canvas = canvas;
     this.car = car;
-    this.size = size;
-
     this.ctx = canvas.getContext("2d");
+    this.shown = 0; // the speed on the dial, trails the real one so the needle moves smoothly
+  }
+
+  static SIZE = 240;
+  static MAX = 80; // km/h on the dial
+  static FROM = Math.PI * 0.75;
+  static SWEEP = Math.PI * 1.5;
+  static FONT = 'system-ui, "Segoe UI", sans-serif';
+
+  static #at(speed) {
+    return Dashboard.FROM + (Math.min(Math.max(speed, 0), Dashboard.MAX) / Dashboard.MAX) * Dashboard.SWEEP;
+  }
+
+  static #color(speed) {
+    return speed < 40 ? "#3ddc84" : speed < 62 ? "#ffc21a" : "#ff4d4d";
   }
 
   update() {
-    const TWO_PI = Math.PI * 2;
-    const START_ANGLE = Math.PI * 0.7;
-    const END_ANGLE = Math.PI * 1.3;
-    const maxSpeed = 160;
-    const majorTickInterval = 40;
-    const minorTickInterval = 10;
-    const angleRange = END_ANGLE - START_ANGLE;
+    const car = this.car;
+    const kmh = Math.abs(isNaN(car.speed) ? 0 : car.speed) * 36;
+    this.shown += (kmh - this.shown) * 0.15;
+    const scale = this.canvas.width / Dashboard.SIZE;
 
-    // Smooth speed to prevent needle jitter
-    this.lastSpeed = this.lastSpeed || 0;
-    const rawSpeed = isNaN(this.car.speed) ? 0 : this.car.speed * 3.6 * 10;
-    const smoothedSpeed = this.lastSpeed * 0.8 + rawSpeed * 0.2;
-    this.lastSpeed = smoothedSpeed;
+    // the face never changes, so paint it once per size
+    if (!this.face || this.face.width != this.canvas.width) this.face = this.#paintFace(scale);
 
-    this.ctx.clearRect(0, 0, this.size, this.size);
-    this.ctx.save();
-    this.ctx.translate(this.size / 2, this.size / 2);
+    const ctx = this.ctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.drawImage(this.face, 0, 0);
+    ctx.setTransform(scale, 0, 0, scale, this.canvas.width / 2, this.canvas.height / 2);
 
-    // Draw dashboard background
-    this.ctx.fillStyle = "rgb(20, 20, 20)";
-    this.ctx.beginPath();
-    this.ctx.arc(0, 0, this.size / 2 - 7, 0, TWO_PI);
-    this.ctx.fill();
+    this.#drawSpeed(ctx);
+    this.#drawSigns(ctx);
+    this.#drawPedals(ctx);
+    this.#drawIndicators(ctx);
+  }
 
-    // Draw speedometer arc
-    this.ctx.strokeStyle = "rgb(50, 50, 50)";
-    this.ctx.lineWidth = 14;
-    this.ctx.beginPath();
-    this.ctx.arc(0, 0, this.size / 2 - 21, START_ANGLE, END_ANGLE);
-    this.ctx.stroke();
+  #paintFace(scale) {
+    const face = document.createElement("canvas");
+    face.width = face.height = this.canvas.width;
+    const ctx = face.getContext("2d");
+    ctx.setTransform(scale, 0, 0, scale, face.width / 2, face.height / 2);
 
-    // Draw ticks and labels
-    this.ctx.strokeStyle = "white";
-    this.ctx.fillStyle = "white";
-    this.ctx.textAlign = "center";
-    for (let speed = 0; speed <= maxSpeed; speed += minorTickInterval) {
-      const angle = START_ANGLE + (speed / maxSpeed) * angleRange;
-      this.ctx.save();
-      this.ctx.rotate(angle);
-      this.ctx.beginPath();
-      if (speed % majorTickInterval === 0) {
-        this.ctx.lineWidth = 1.5;
-        this.ctx.moveTo(0, this.size / 2 - 35);
-        this.ctx.lineTo(0, this.size / 2 - 21);
-        this.ctx.stroke();
-        this.ctx.font = "10px Arial";
-        this.ctx.fillText(`${speed}`, 0, this.size / 2 - 42);
-      } else {
-        this.ctx.lineWidth = 0.7;
-        this.ctx.moveTo(0, this.size / 2 - 28);
-        this.ctx.lineTo(0, this.size / 2 - 21);
-        this.ctx.stroke();
+    const glass = ctx.createRadialGradient(0, -50, 10, 0, 0, 118);
+    glass.addColorStop(0, "rgba(44, 46, 52, 0.96)");
+    glass.addColorStop(1, "rgba(14, 15, 18, 0.96)");
+    ctx.fillStyle = glass;
+    ctx.beginPath();
+    ctx.arc(0, 0, 116, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // empty track
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(0, 0, 101, Dashboard.FROM, Dashboard.FROM + Dashboard.SWEEP);
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let v = 0; v <= Dashboard.MAX; v += 5) {
+      const a = Dashboard.#at(v);
+      const major = v % 20 == 0;
+      ctx.strokeStyle = major ? "#fff" : "rgba(255, 255, 255, 0.35)";
+      ctx.lineWidth = major ? 2.5 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 91, Math.sin(a) * 91);
+      ctx.lineTo(Math.cos(a) * (major ? 82 : 86), Math.sin(a) * (major ? 82 : 86));
+      ctx.stroke();
+      if (major) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.75)";
+        ctx.font = `600 13px ${Dashboard.FONT}`;
+        ctx.fillText(v, Math.cos(a) * 69, Math.sin(a) * 69);
       }
-      this.ctx.restore();
+    }
+    return face;
+  }
+
+  #drawSpeed(ctx) {
+    const a = Dashboard.#at(this.shown);
+    const color = Dashboard.#color(this.shown);
+
+    if (this.shown > 0.5) {
+      ctx.lineCap = "round";
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 9;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(0, 0, 101, Dashboard.FROM, a);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
     }
 
-    // Draw speed needle
-    const speed = Math.min(Math.max(smoothedSpeed, 0), maxSpeed);
-    const needleAngle = START_ANGLE + (speed / maxSpeed) * angleRange;
-    this.ctx.save();
-    this.ctx.rotate(needleAngle);
-    this.ctx.strokeStyle = "red";
-    this.ctx.lineWidth = 2;
-    this.ctx.beginPath();
-    this.ctx.moveTo(0, 0);
-    this.ctx.lineTo(0, this.size / 2 - 28);
-    this.ctx.stroke();
-    this.ctx.restore();
+    // the needle only lives on the rim, so it never crosses the number
+    ctx.strokeStyle = "#fff";
+    ctx.lineCap = "round";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 80, Math.sin(a) * 80);
+    ctx.lineTo(Math.cos(a) * 108, Math.sin(a) * 108);
+    ctx.stroke();
 
-    // Draw center hub
-    this.ctx.fillStyle = "silver";
-    this.ctx.beginPath();
-    this.ctx.arc(0, 0, 7, 0, TWO_PI);
-    this.ctx.fill();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#fff";
+    ctx.font = `800 50px ${Dashboard.FONT}`;
+    ctx.fillText(Math.round(this.shown), 0, 12);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+    ctx.font = `600 13px ${Dashboard.FONT}`;
+    ctx.fillText("km/h", 0, 28);
+  }
 
-    // Draw text (speed, angle, fitness) inside circle
-    this.ctx.fillStyle = "white";
-    this.ctx.textAlign = "center";
-    this.ctx.font = "14px Arial";
-    this.ctx.fillText(`${Math.round(speed)} km/h`, 0, this.size / 2 - 56);
-    this.ctx.font = "9px Arial";
-    const angle = isNaN(this.car.angle)
-      ? 0
-      : Math.round((this.car.angle * 180) / Math.PI);
-    this.ctx.fillText(`Angle: ${angle}°`, 0, this.size / 2 - 42);
-    const fitness = isNaN(this.car.fittness)
-      ? 0
-      : Math.round(this.car.fittness) / 1000;
-    this.ctx.fillText(`Fitness: ${fitness}`, 0, this.size / 2 - 32);
+  /* what the network sees: the traffic light and the stop sign ahead */
+  #drawSigns(ctx) {
+    const { eyes } = this.car;
+    const light = eyes.lightColor;
+    const stop = eyes.nearest("stop");
+    const todo = !eyes.stopped;
 
-    this.ctx.restore();
+    // traffic light
+    const on = !!light;
+    ctx.fillStyle = on ? "#000" : "rgba(0, 0, 0, 0.35)";
+    ctx.beginPath();
+    ctx.roundRect(-45, 37, 38, 16, 8);
+    ctx.fill();
+    [
+      ["#ff4d4d", light == "red"],
+      ["#ffc21a", light == "yellow"],
+      ["#3ddc84", light == "green"],
+    ].forEach(([c, lit], i) => {
+      ctx.fillStyle = lit ? c : "rgba(255, 255, 255, 0.13)";
+      ctx.beginPath();
+      ctx.arc(-37 + i * 11, 45, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // stop sign: grey when there is none, red while it has to stop, green once it has
+    const x = 26;
+    const y = 45;
+    const seen = !!stop;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = Math.PI / 8 + (i * Math.PI) / 4;
+      ctx.lineTo(x + Math.cos(a) * 14, y + Math.sin(a) * 14);
+    }
+    ctx.closePath();
+    ctx.fillStyle = !seen ? "rgba(255, 255, 255, 0.1)" : todo ? "#d52b1e" : "#1e8a4c";
+    ctx.fill();
+    ctx.fillStyle = seen ? "#fff" : "rgba(255, 255, 255, 0.3)";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `800 8px ${Dashboard.FONT}`;
+    ctx.fillText(seen && !todo ? "GO" : "STOP", x, y + 0.5);
+    // the second it stands still, ticking away
+    if (seen && todo && eyes.stood) {
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 18, -Math.PI / 2, -Math.PI / 2 + (eyes.stood / SignSensor.STOP_FRAMES) * Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  #drawIndicators(ctx) {
+    for (const [side, s] of [["left", -1], ["right", 1]]) {
+      const lit = this.car.signal == side && Car.blink();
+      ctx.fillStyle = lit ? "#3ddc84" : "rgba(255, 255, 255, 0.12)";
+      ctx.shadowColor = "#3ddc84";
+      ctx.shadowBlur = lit ? 12 : 0;
+      ctx.beginPath();
+      ctx.moveTo(s * 36, -46);
+      ctx.lineTo(s * 24, -55);
+      ctx.lineTo(s * 24, -50);
+      ctx.lineTo(s * 13, -50);
+      ctx.lineTo(s * 13, -42);
+      ctx.lineTo(s * 24, -42);
+      ctx.lineTo(s * 24, -37);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+  }
+
+  /* what the network does: its outputs, in the gap at the bottom of the dial */
+  #drawPedals(ctx) {
+    const c = this.car.controls;
+    const key = (x, y, turn, lit) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = lit ? "#ffc21a" : "rgba(255, 255, 255, 0.12)";
+      ctx.beginPath();
+      ctx.roundRect(-9, -9, 18, 18, 5);
+      ctx.fill();
+      ctx.rotate(turn);
+      ctx.fillStyle = lit ? "#111" : "rgba(255, 255, 255, 0.45)";
+      ctx.beginPath();
+      ctx.moveTo(0, -4.5);
+      ctx.lineTo(4.5, 3.5);
+      ctx.lineTo(-4.5, 3.5);
+      ctx.fill();
+      ctx.restore();
+    };
+    key(0, 71, 0, c.forward);
+    key(-21, 92, -Math.PI / 2, c.left);
+    key(0, 92, Math.PI, c.reverse);
+    key(21, 92, Math.PI / 2, c.right);
   }
 }

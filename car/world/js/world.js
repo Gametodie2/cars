@@ -210,6 +210,10 @@ class World {
   }
 
   #getIntersections() {
+    // only looked up again when the road graph changed: this runs for every light on every frame
+    const { points, segments } = this.graph;
+    const key = points.length + "," + segments.length;
+    if (this.intersections && this.intersectionsKey == key) return this.intersections;
     const subset = [];
     for (const point of this.graph.points) {
       let degree = 0;
@@ -223,7 +227,13 @@ class World {
         subset.push(point);
       }
     }
-    return subset;
+    this.intersectionsKey = key;
+    return (this.intersections = subset);
+  }
+
+  // lets a headless run (training) cycle the lights without drawing
+  tickLights() {
+    this.#updateLights();
   }
 
   #updateLights() {
@@ -241,7 +251,7 @@ class World {
       }
     }
     const greenDuration = 2,
-      yellowDuration = 1;
+      yellowDuration = 2;
     for (const center of controlCenters) {
       center.ticks = center.lights.length * (greenDuration + yellowDuration);
     }

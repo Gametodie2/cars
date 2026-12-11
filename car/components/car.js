@@ -27,6 +27,7 @@ class Car {
 
     if (controlType != "DUMMY") {
       this.sensor = new Sensor(this);
+      this.eyes = new SignSensor(this);
       this.brain = new NeuralNetwork([this.sensor.rayCount, 6, 4]);
     }
     this.controls = new Controls(controlType);
@@ -60,18 +61,26 @@ class Car {
     this.sensor.raySpread = info.sensor.raySpread;
   }
 
-  update(roadBorders, traffic) {
+  update(roadBorders, traffic, signs = []) {
     if (!this.damaged) {
       this.#move();
       this.fittness += this.speed;
       this.polygon = this.#createPolygon();
       this.damaged = this.#assessDamage(roadBorders, traffic);
+      // driving through red, or past a stop line without stopping, ends the run like hitting a wall
+      if (!this.damaged && signs.length) {
+        this.ran = brokeRule(this, signs);
+        if (this.ran) this.damaged = true;
+      }
     }
     if (this.sensor) {
       this.sensor.update(roadBorders, traffic);
       const offsets = this.sensor.readings
         .map((s) => (s == null ? 0 : 1 - s.offset))
         .concat([this.speed / this.maxSpeed]);
+      // what its eyes see of lights and stop signs (components/signSensor.js)
+      this.eyes.look(roadBorders, signs);
+      if (this.brain.levels[0].inputs.length > offsets.length) offsets.push(...this.eyes.inputs());
       const outputs = NeuralNetwork.feedForward(offsets, this.brain);
 
       if (this.useBrain) {
@@ -79,12 +88,18 @@ class Car {
         this.controls.left = outputs[1];
         this.controls.right = outputs[2];
         this.controls.reverse = outputs[3];
+        // it taps the brake all the time to hold its speed: only show the brake lights when it means it
+        this.offGas = outputs[0] ? 0 : (this.offGas || 0) + 1;
       }
     }
   }
 
   #assessDamage(roadBorders, traffic) {
     for (let i = 0; i < roadBorders.length; i++) {
+      // a wall whose box is nowhere near the car can be skipped
+      const [p, q] = roadBorders[i];
+      if (Math.min(p.x, q.x) > this.x + 40 || Math.max(p.x, q.x) < this.x - 40) continue;
+      if (Math.min(p.y, q.y) > this.y + 40 || Math.max(p.y, q.y) < this.y - 40) continue;
       if (polysIntersect(this.polygon, roadBorders[i])) {
         return true;
       }
@@ -162,6 +177,7 @@ class Car {
   draw(ctx, drawSensor = false) {
     if (this.sensor && drawSensor) {
       this.sensor.draw(ctx, "yellow", true);
+      this.eyes.draw(ctx);
     }
 
     ctx.save();
@@ -185,5 +201,37 @@ class Car {
       this.height
     );
     ctx.restore();
+    if (drawSensor) this.#drawLamps(ctx);
+  }
+
+  // indicators at the corners, and brake lights while it slows down or stands still
+  #drawLamps(ctx) {
+    const w = this.width / 2;
+    const h = this.height / 2;
+    const lamp = (x, y, color) => {
+      ctx.fillStyle = ctx.shadowColor = color;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(-this.angle);
+    ctx.shadowBlur = 14;
+    if (this.offGas > 5) {
+      lamp(-w + 7, h - 2, "#ff2a2a");
+      lamp(w - 7, h - 2, "#ff2a2a");
+    }
+    if (this.signal && Car.blink()) {
+      const x = this.signal == "left" ? -w + 4 : w - 4;
+      lamp(x, -h + 5, "#ffb300");
+      lamp(x, h - 5, "#ffb300");
+    }
+    ctx.restore();
+  }
+
+  // on and off, about 1.5 times a second
+  static blink() {
+    return performance.now() % 660 < 360;
   }
 }
