@@ -110,6 +110,9 @@ class Footpaths {
 class Person {
   static COLORS = ["#ff7043", "#5c6bc0", "#26a69a", "#ec407a", "#8d6e63", "#ffee58", "#ab47bc", "#eeeeee"];
   static HAIR = ["#3e2723", "#5d4037", "#212121", "#c9a15a", "#8d4a2b", "#9e9e9e"];
+  static SKIN = ["#f6d3b3", "#e8b48c", "#c98d62", "#8d5a3b", "#5f3c28"];
+  static TROUSERS = ["#2f3b55", "#3a3a40", "#6b5b4b", "#4a6079", "#7b8087"];
+  static STYLES = ["short", "long", "bun", "cap", "bald"];
 
   constructor(footpaths, brain) {
     this.brain = JSON.parse(JSON.stringify(brain));
@@ -117,6 +120,15 @@ class Person {
     const pick = (l) => l[Math.floor(Math.random() * l.length)];
     this.color = pick(Person.COLORS);
     this.hair = pick(Person.HAIR);
+    // what they look like
+    this.skin = pick(Person.SKIN);
+    this.trousers = pick(Person.TROUSERS);
+    this.style = pick(Person.STYLES);
+    this.extra = pick(["backpack", "bag", null, null]);
+    this.child = Math.random() < 0.18;
+    this.size = this.child ? 0.4 : 0.52 + Math.random() * 0.06; // to scale: shoulders a third of a car
+    this.stride = 0; // 0 standing still .. 1 walking, for the drawing
+    this.look = Math.random() * 9;
     this.pace = 0.55 + Math.random() * 0.35; // everybody their own speed
     this.way = Math.random() < 0.5 ? 1 : -1;
     // near a crossing, so there is something to see
@@ -216,21 +228,73 @@ class Person {
   }
 
   draw(ctx) {
+    // ease in and out of walking and turning: the brain only knows on and off
+    this.stride += ((this.walking ? 1 : 0) - this.stride) * 0.12;
+    this.facing = this.facing ?? this.heading;
+    this.facing += (this.heading - this.facing) * 0.15;
+    this.look += 0.045;
+    const leg = Math.sin(this.step * (this.child ? 2.4 : 1.8)) * this.stride;
+    const twist = leg * 0.16; // shoulders turn against the hips
+    // at the kerb: look left and right before crossing
+    const glance = this.state == "kerb" ? Math.sin(this.look * 1.6) * 0.9 : Math.sin(this.look * 0.4) * 0.15;
+
     ctx.save();
     ctx.translate(this.x, this.y);
-    ctx.rotate(this.heading);
-    const swing = this.walking ? Math.sin(this.step * 1.6) * 5 : 0;
-    ctx.fillStyle = "#2b2b33"; // feet
-    ctx.fillRect(swing - 3, -6, 7, 4);
-    ctx.fillRect(-swing - 3, 2, 7, 4);
-    ctx.fillStyle = this.color; // shoulders
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 5, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = this.hair;
-    ctx.beginPath();
-    ctx.arc(0, 0, 5, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.lineCap = "round";
+    const blob = (x, y, rx, ry, color) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    const limb = (x1, y1, x2, y2, width, color) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    };
+    blob(3, 4, 10 * this.size, 9 * this.size, "rgba(0,0,0,0.22)");
+    ctx.rotate(this.facing);
+    ctx.scale(this.size, this.size);
+
+    for (const side of [-1, 1]) {
+      const foot = leg * side * 8;
+      limb(0, side * 3.2, foot, side * 3.2, 4.2, this.trousers);
+      blob(foot + 2, side * 3.2, 3.6, 2.2, "#26262b");
+    }
+
+    ctx.rotate(twist);
+    for (const side of [-1, 1]) {
+      const hand = -leg * side * 7 + 1.5; // arms swing against the legs
+      limb(0, side * 8, hand, side * 9.2, 3.8, this.color);
+      blob(hand + 1.8, side * 9.2, 2, 2, this.skin);
+      if (this.extra == "bag" && side > 0) blob(hand + 1, 12.2, 3.8, 2.2, "#7a4a2a");
+    }
+    blob(0, 0, 4.8, 8.8, this.color);
+    blob(-1.6, 0, 3, 7.4, "rgba(0,0,0,0.12)");
+    if (this.extra == "backpack") {
+      blob(-5, 0, 3.6, 5.2, "#37474f");
+      blob(-6, 0, 1.8, 3.2, "#546e7a");
+    }
+
+    ctx.rotate(glance - twist);
+    if (this.style == "long") blob(-3.2, 0, 4.2, 4.6, this.hair);
+    if (this.style == "bun") blob(-5.6, 0, 2.5, 2.5, this.hair);
+    blob(0.8, 0, 4.8, 4.5, this.skin);
+    blob(5.4, 0, 1.2, 1, this.skin); // nose
+    if (this.style == "cap") {
+      blob(3.6, 0, 3.8, 3.4, "rgba(0,0,0,0.75)");
+      blob(-0.4, 0, 4.7, 4.6, this.hair);
+      blob(-0.4, 0, 1, 1, "rgba(255,255,255,0.6)");
+    } else if (this.style == "bald") {
+      blob(-3, 0, 1.8, 4, this.hair);
+      blob(1, -1, 1.3, 1, "rgba(255,255,255,0.35)");
+    } else {
+      blob(-0.9, 0, 4.4, 4.7, this.hair);
+      blob(-0.6, -1.6, 1.5, 0.9, "rgba(255,255,255,0.16)");
+    }
     ctx.restore();
   }
 }

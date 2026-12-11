@@ -97,8 +97,17 @@ class BigMap {
       e.preventDefault();
       this.zoom(Math.exp(-Math.sign(e.deltaY) * 0.18), e.offsetX, e.offsetY);
     }, { passive: false });
+    // click a car to ride along with it (and not when you were dragging the map)
+    let press = null;
+    canvas.addEventListener("click", (e) => {
+      if (!press || distance(press, { x: e.offsetX, y: e.offsetY }) > 6) return;
+      const { x, y, zoom } = this.view;
+      const place = new Point(x + (e.offsetX - this.width / 2) / zoom, y + (e.offsetY - this.height / 2) / zoom);
+      follow(carAt(place, Math.max(45, 16 / zoom)));
+    });
     const fingers = new Map();
     canvas.addEventListener("pointerdown", (e) => {
+      press = { x: e.offsetX, y: e.offsetY };
       canvas.setPointerCapture(e.pointerId);
       fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
     });

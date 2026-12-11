@@ -82,6 +82,33 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() == "n") daylight.toggle();
 });
 
+/* ---- click a car to ride along with it ---- */
+
+const glide = { x: 0, y: 0 }; // where the view still is, seen from the car you follow
+function follow(car) {
+  if (!car || car == bestCar) return;
+  glide.x += bestCar.x - car.x;
+  glide.y += bestCar.y - car.y;
+  if (Math.hypot(glide.x, glide.y) > 3000) glide.x = glide.y = 0; // from the other side of town: no tour
+  bestCar = car;
+}
+
+// the car at a place in the world, or null; `reach` is how far off you may click
+function carAt(place, reach) {
+  let best = null;
+  for (const car of town.cars) {
+    const away = distance(car, place);
+    if (away < reach) [best, reach] = [car, away];
+  }
+  return best;
+}
+const pointedAt = (e) => carAt(viewport.getMouse(e), Math.max(34, 24 * viewport.zoom));
+carCanvas.addEventListener("click", (e) => follow(pointedAt(e)));
+carCanvas.addEventListener("mousemove", (e) => {
+  const car = pointedAt(e);
+  carCanvas.style.cursor = car && car != bestCar ? "pointer" : "";
+});
+
 /* ---- the clockwork ---- */
 
 // one step of the town: always 1/60 second, however fast the screen is
@@ -142,13 +169,16 @@ function animate(time) {
 }
 
 function drawFrame(time, seconds) {
-  viewport.offset.x = -bestCar.x;
-  viewport.offset.y = -bestCar.y;
+  const left = Math.exp(-seconds * 6);
+  glide.x *= left;
+  glide.y *= left;
+  viewport.offset.x = -bestCar.x - glide.x;
+  viewport.offset.y = -bestCar.y - glide.y;
   const viewPoint = scale(viewport.getOffset(), -1);
   viewport.reset();
   if (OLD) world.draw(carCtx, viewPoint, false);
   else renderer.draw(carCtx, viewport, { cars: town.cars, people: town.people, bestCar, dpr: viewport.dpr });
-  miniMap.update(viewPoint, town.cars);
+  miniMap.update(viewPoint, town.cars, bestCar.color);
   if (bigMap) bigMap.draw(town.cars, bestCar);
   dashboard.car = bestCar;
   dashboard.update(seconds);

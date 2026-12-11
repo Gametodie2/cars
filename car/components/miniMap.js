@@ -27,7 +27,7 @@ class MiniMap {
     for (const p of scenery.river) this.river.lineTo(p.x, p.y);
   }
 
-  update(viewPoint, cars = []) {
+  update(viewPoint, cars = [], color = "blue") {
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.clearRect(0, 0, this.size, this.size);
 
@@ -57,7 +57,7 @@ class MiniMap {
     }
     this.ctx.restore();
     new Point(this.size / 2, this.size / 2).draw(this.ctx, {
-      color: "blue",
+      color,
       outline: true,
     });
   }
