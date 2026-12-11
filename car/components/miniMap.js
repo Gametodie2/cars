@@ -1,15 +1,23 @@
 class MiniMap {
-  constructor(canvas, graph, size) {
+  constructor(canvas, graph, size, dpr = 1) {
     this.canvas = canvas;
     this.graph = graph;
     this.size = size;
 
-    canvas.width = size;
-    canvas.height = size;
+    this.dpr = dpr;
+    canvas.width = size * dpr;
+    canvas.height = size * dpr;
     this.ctx = canvas.getContext("2d");
+    // the roads never change: one shape, made once
+    this.roads = new Path2D();
+    for (const { p1, p2 } of graph.segments) {
+      this.roads.moveTo(p1.x, p1.y);
+      this.roads.lineTo(p2.x, p2.y);
+    }
   }
 
   update(viewPoint, cars = []) {
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.clearRect(0, 0, this.size, this.size);
 
     const scaler = 0.05;
@@ -20,9 +28,10 @@ class MiniMap {
       scaledViewPoint.y + this.size / 2
     );
     this.ctx.scale(scaler, scaler);
-    for (const seg of this.graph.segments) {
-      seg.draw(this.ctx, { width: 3 / scaler, color: "white" });
-    }
+    this.ctx.lineWidth = 3 / scaler;
+    this.ctx.strokeStyle = "white";
+    this.ctx.lineCap = "round";
+    this.ctx.stroke(this.roads);
     for (const car of cars) {
       this.ctx.fillStyle = car.color;
       this.ctx.beginPath();

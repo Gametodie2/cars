@@ -4,6 +4,7 @@ class Viewport {
     this.ctx = canvas.getContext("2d");
 
     this.zoom = zoom;
+    this.dpr = 1; // canvas pixels per css pixel
     this.center = new Point(canvas.width / 2, canvas.height / 2);
     this.offset = offset ? offset : scale(this.center, -1);
 
@@ -21,6 +22,7 @@ class Viewport {
     this.ctx.restore();
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.ctx.save();
+    this.ctx.scale(this.dpr, this.dpr);
     this.ctx.translate(this.center.x, this.center.y);
     this.ctx.scale(1 / this.zoom, 1 / this.zoom);
     const offset = this.getOffset();

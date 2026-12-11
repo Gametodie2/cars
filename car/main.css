@@ -34,6 +34,8 @@ button:hover {
 
 #miniMapCanvas {
   position: absolute;
+  width: 200px;
+  height: 200px;
   top: 10px;
   right: 340px;
   border-radius: 50%;
@@ -93,4 +95,47 @@ body.narrow #miniMapCanvas {
 }
 body.narrow #dashboardCanvas {
   right: 10px;
+}
+
+/* the 3D view lies exactly on top of the map */
+#view3dCanvas {
+  position: absolute;
+  top: 0;
+}
+#viewButtons {
+  position: absolute;
+  left: 28px;
+  top: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+}
+#viewButtons button {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(20, 22, 26, 0.72);
+  color: #fff;
+  font: 600 13px/1 system-ui, sans-serif;
+}
+#viewButtons button:hover {
+  background: #1c6b46;
+}
+#viewButtons button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+#stats {
+  position: absolute;
+  left: 28px;
+  bottom: 12px;
+  z-index: 2;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(20, 22, 26, 0.8);
+  color: #fff;
+  font: 12px/1.4 ui-monospace, monospace;
+}
+body.old #viewButtons {
+  display: none;
 }

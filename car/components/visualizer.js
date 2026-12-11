@@ -1,10 +1,10 @@
 ﻿﻿class Visualizer {
-  static drawNetwork(ctx, network) {
+  static drawNetwork(ctx, network, w = ctx.canvas.width, h = ctx.canvas.height) {
     const margin = 50;
     const left = margin;
     const top = margin;
-    const width = ctx.canvas.width - margin * 2;
-    const height = ctx.canvas.height - margin * 2;
+    const width = w - margin * 2;
+    const height = h - margin * 2;
 
     const levelHeight = height / network.levels.length;
 

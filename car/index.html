@@ -14,6 +14,11 @@
       <button onclick="save()">💾</button>
       <button onclick="discard()">🗑️</button>
     </div> -->
+    <div id="viewButtons">
+      <button id="view3d" title="Switch between the map and 3D (key 3)">3D</button>
+      <button id="dayNight" title="Day or night (key N)">Day / night</button>
+    </div>
+    <div id="stats" hidden></div>
     <canvas id="networkCanvas"></canvas>
     <canvas id="miniMapCanvas"></canvas>
     <canvas id="dashboardCanvas"></canvas>
@@ -66,6 +71,9 @@
     <script src="./components/car.js"></script>
     <script src="./components/people.js"></script>
     <script src="./components/traffic.js"></script>
+
+    <script src="./components/daylight.js"></script>
+    <script src="./components/renderer.js"></script>
 
     <script src="main.js"></script>
   </body>

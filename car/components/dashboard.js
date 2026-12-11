@@ -22,10 +22,10 @@ class Dashboard {
     return speed < 40 ? "#3ddc84" : speed < 62 ? "#ffc21a" : "#ff4d4d";
   }
 
-  update() {
+  update(seconds = 1 / 60) {
     const car = this.car;
     const kmh = Math.abs(isNaN(car.speed) ? 0 : car.speed) * 36;
-    this.shown += (kmh - this.shown) * 0.15;
+    this.shown += (kmh - this.shown) * (1 - 0.85 ** (seconds * 60)); // as fast on any screen
     const scale = this.canvas.width / Dashboard.SIZE;
 
     // the face never changes, so paint it once per size

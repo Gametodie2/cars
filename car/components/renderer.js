@@ -1,0 +1,619 @@
+/* Draws the town. Same world, same cars as World.draw, but it
+     - only draws what is on screen
+     - works out each distance once instead of on every comparison of a sort
+     - keeps the shapes of trees and the pictures of cars instead of making them again every frame
+   and it adds shadows, a day and a night. */
+class TownRenderer {
+  static WALLS = [[246, 238, 222], [233, 214, 190], [214, 222, 226], [226, 196, 172], [240, 240, 236], [205, 212, 196]];
+  static ROOFS = [[190, 74, 58], [164, 62, 52], [124, 78, 66], [92, 98, 112], [176, 96, 62]];
+  static LAMPS = { red: "255, 50, 40", yellow: "255, 200, 40", green: "50, 255, 110" };
+
+  constructor(world, daylight) {
+    this.daylight = daylight;
+    const boxed = TownRenderer.#boxed;
+    this.roads = world.envelopes.map((e) => boxed({ points: e.poly.points }, e.poly.points));
+    this.lanes = world.graph.segments.map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
+    this.borders = world.roadBorders.map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
+    this.markings = world.markings
+      .filter((m) => !(m instanceof Start))
+      .map((m) => boxed({ marking: m }, m.poly ? m.poly.points : [m.center]));
+    this.items = [...world.buildings.map((b) => this.#house(b)), ...world.trees.map((t) => this.#tree(t))];
+    this.lamps = TownRenderer.lampPosts(world);
+    this.lightMap = document.createElement("canvas");
+    this.carImage = new Image();
+    this.carImage.src = "./assets/images/car.png";
+    this.carPictures = new Map(); // colour -> picture
+    this.glows = new Map(); // colour -> picture
+    this.grass = null;
+    this.beam = null;
+  }
+
+  // a number between 0 and 1 that is always the same for the same place
+  static hash(x, y) {
+    const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+    return n - Math.floor(n);
+  }
+
+  static #boxed(o, points) {
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    return Object.assign(o, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+  }
+
+  static #trace(ctx, points) {
+    points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.closePath();
+  }
+
+  /* ---- what is in town ---- */
+
+  static houseColors(b) {
+    const c = b.base.points[0];
+    const pick = (list, r) => list[Math.floor(r * list.length)];
+    return {
+      wall: pick(TownRenderer.WALLS, TownRenderer.hash(c.x, c.y)),
+      roof: pick(TownRenderer.ROOFS, TownRenderer.hash(c.y, c.x)),
+    };
+  }
+
+  #house(b) {
+    const points = b.base.points;
+    const middle = average(points[0], points[2]);
+    // which way every wall faces
+    const normals = points.map((p, i) => {
+      const q = points[(i + 1) % 4];
+      const n = normalize(new Point(q.y - p.y, p.x - q.x));
+      return dot(n, subtract(p, middle)) < 0 ? scale(n, -1) : n;
+    });
+    const lengths = points.map((p, i) => distance(p, points[(i + 1) % 4]));
+    const ridge = [average(points[0], points[1]), average(points[2], points[3])];
+    const item = { house: true, points, middle, normals, lengths, ridge, height: b.height, ...TownRenderer.houseColors(b) };
+    return TownRenderer.#boxed(item, points);
+  }
+
+  #tree(t) {
+    const tone = TownRenderer.hash(t.center.x, t.center.y);
+    const levels = [];
+    for (let i = 0; i < 7; i++) {
+      const k = i / 6;
+      const size = lerp(t.size, 40, k);
+      // the same wobbly outline as Tree draws, around 0,0, made once
+      const path = new Path2D();
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 16) {
+        const wobble = Math.cos(((a + t.center.x) * size) % 17) ** 2;
+        const r = (size / 2) * lerp(0.5, 1, wobble);
+        path.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      const color = `rgb(${lerp(24, 92, k) + tone * 34}, ${lerp(66, 176, k) + tone * 10}, ${lerp(52, 72, k) - tone * 18})`;
+      levels.push({ path, color });
+    }
+    return TownRenderer.#boxed({ center: t.center, size: t.size, height: t.height, levels }, t.base.points);
+  }
+
+  // lamp posts along the pavement: { x, y, tip: where the light hangs, over the road }
+  static lampPosts(world) {
+    const posts = [];
+    const { segments } = world.graph;
+    segments.forEach((s, i) => {
+      const len = s.length();
+      if (len < 90) return;
+      const d = s.directionVector();
+      const n = perpendicular(d);
+      const count = Math.max(1, Math.round(len / 300));
+      for (let k = 0; k < count; k++) {
+        const side = (k + i) % 2 ? 1 : -1;
+        const on = add(s.p1, scale(d, (len * (k + 0.5)) / count));
+        const p = add(on, scale(n, side * 66));
+        if (posts.some((q) => distance(p, q) < 190)) continue;
+        if (segments.some((o) => o.distanceToPoint(p) < 60)) continue;
+        posts.push({ x: p.x, y: p.y, tip: add(on, scale(n, side * 36)) });
+      }
+    });
+    return posts;
+  }
+
+  /* ---- every frame ---- */
+
+  // ctx is already set up by the viewport: 1 unit = 1 px of the world
+  draw(ctx, viewport, { cars, people, bestCar, dpr }) {
+    const { zoom } = viewport;
+    const eye = scale(viewport.getOffset(), -1);
+    const w = (ctx.canvas.width / dpr / 2) * zoom;
+    const h = (ctx.canvas.height / dpr / 2) * zoom;
+    const view = (this.view = { x0: eye.x - w, y0: eye.y - h, x1: eye.x + w, y1: eye.y + h });
+    const seen = (o, m) => o.x1 > view.x0 - m && o.x0 < view.x1 + m && o.y1 > view.y0 - m && o.y0 < view.y1 + m;
+    const near = (p, m) => p.x > view.x0 - m && p.x < view.x1 + m && p.y > view.y0 - m && p.y < view.y1 + m;
+
+    const items = this.items.filter((i) => seen(i, 320));
+    for (const i of items) i.away = i.house ? TownRenderer.#away(i.points, eye) : distance(i.center, eye) - i.size / 3;
+    items.sort((a, b) => b.away - a.away); // far to near
+    const visible = {
+      items,
+      markings: this.markings.filter((m) => seen(m, 60)).map((m) => m.marking),
+      lamps: this.lamps.filter((l) => near(l, 260)),
+      cars: cars.filter((c) => near(c, 350)),
+      people: people.filter((p) => near(p, 30)),
+    };
+
+    this.#drawGround(ctx);
+    this.#drawRoads(ctx, seen);
+    for (const m of visible.markings) m.draw(ctx);
+    this.#drawShadows(ctx, visible);
+    for (const p of visible.people) p.draw(ctx);
+    this.#drawSenses(ctx, bestCar);
+    for (const c of visible.cars) this.#drawCar(ctx, c);
+    this.#drawLampPosts(ctx, visible.lamps, eye);
+    for (const i of items) {
+      if (i.house) this.#drawHouse(ctx, i, eye);
+      else this.#drawTree(ctx, i, eye);
+    }
+    this.#drawLight(ctx, visible, eye, zoom, dpr);
+  }
+
+  // how far p is from the edge of a polygon, without making any objects
+  static #away(points, p) {
+    let best = Infinity;
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
+      best = Math.min(best, Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t));
+    }
+    return best;
+  }
+
+  // a square of grass that fits next to itself
+  static #grassTile() {
+    const S = 512;
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = S;
+    const g = tile.getContext("2d");
+    const r = (i, k) => TownRenderer.hash(i * 1.37, k * 7.91);
+    g.fillStyle = "#6fa354";
+    g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 26; i++) {
+      const rad = 50 + r(i, 3) * 90;
+      const c = i % 2 ? "122, 178, 92" : "86, 140, 70";
+      for (const ox of [-S, 0, S]) {
+        for (const oy of [-S, 0, S]) {
+          const x = r(i, 1) * S + ox;
+          const y = r(i, 2) * S + oy;
+          const soft = g.createRadialGradient(x, y, 0, x, y, rad);
+          soft.addColorStop(0, `rgba(${c}, 0.4)`);
+          soft.addColorStop(1, `rgba(${c}, 0)`);
+          g.fillStyle = soft;
+          g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+        }
+      }
+    }
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = i % 2 ? "rgba(40, 84, 34, 0.22)" : "rgba(190, 220, 130, 0.2)";
+      g.fillRect(r(i, 5) * S, r(i, 6) * S, 2, 4 + r(i, 7) * 4);
+    }
+    return tile;
+  }
+
+  #drawGround(ctx) {
+    if (!this.grass) this.grass = ctx.createPattern(TownRenderer.#grassTile(), "repeat");
+    const { x0, y0, x1, y1 } = this.view;
+    ctx.fillStyle = this.grass;
+    ctx.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+  }
+
+  // every road in one go: pavement, kerb, asphalt, then the lines
+  #drawRoads(ctx, seen) {
+    const lines = (list) => {
+      ctx.beginPath();
+      for (const o of list) {
+        if (!seen(o, 10)) continue;
+        ctx.moveTo(o.points[0].x, o.points[0].y);
+        ctx.lineTo(o.points[1].x, o.points[1].y);
+      }
+      ctx.stroke();
+    };
+    ctx.beginPath();
+    for (const o of this.roads) if (seen(o, 60)) TownRenderer.#trace(ctx, o.points);
+    ctx.lineJoin = "round";
+    ctx.lineCap = "butt";
+    for (const [width, color] of [[60, "#8f8b80"], [54, "#cfc9bb"], [10, "#a39e92"]]) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#6d7178";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.lineWidth = 3;
+    lines(this.borders);
+    ctx.setLineDash([18, 16]);
+    lines(this.lanes);
+    ctx.setLineDash([]);
+  }
+
+  /* ---- shadows ---- */
+
+  static #hull(points) {
+    const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
+    const half = (list) => {
+      const out = [];
+      for (const q of list) {
+        while (out.length > 1) {
+          const a = out[out.length - 2];
+          const b = out[out.length - 1];
+          if ((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x) > 0) break;
+          out.pop();
+        }
+        out.push(q);
+      }
+      out.pop();
+      return out;
+    };
+    return [...half(p), ...half(p.reverse())];
+  }
+
+  // the outline of a shadow on the ground; kept until the sun has moved on a bit
+  #shadowOf(i, { x, y }) {
+    const key = Math.round(x * 60) + "," + Math.round(y * 60);
+    if (i.shadowKey == key) return i.shadow;
+    const at = (p, up) => ({ x: p.x + x * up, y: p.y + y * up });
+    const ring = (c, r, n) => Array.from({ length: n }, (_, k) => translate(c, (k / n) * Math.PI * 2, r));
+    const points = i.house
+      ? [...i.points, ...i.points.map((p) => at(p, 75)), ...i.ridge.map((p) => at(p, 120))]
+      : [...ring(i.center, 58, 12), ...ring(at(i.center, 170), 14, 6)];
+    i.shadowKey = key;
+    return (i.shadow = TownRenderer.#hull(points));
+  }
+
+  #drawShadows(ctx, { items, cars, people }) {
+    const { shadow } = this.daylight;
+    if (shadow.alpha < 0.02) return;
+    const color = `rgba(16, 22, 48, ${shadow.alpha})`;
+    ctx.fillStyle = color;
+    ctx.beginPath(); // all in one path, so overlapping shadows don't get darker
+    for (const i of items) TownRenderer.#trace(ctx, this.#shadowOf(i, shadow));
+    for (const c of cars) {
+      const sin = Math.sin(c.angle);
+      const cos = Math.cos(c.angle);
+      const pts = [];
+      for (const up of [0, 22]) {
+        for (const [x, y] of [[-13, -24], [13, -24], [13, 24], [-13, 24]]) {
+          pts.push({ x: c.x + x * cos + y * sin + shadow.x * up, y: c.y - x * sin + y * cos + shadow.y * up });
+        }
+      }
+      TownRenderer.#trace(ctx, TownRenderer.#hull(pts));
+    }
+    ctx.fill();
+    ctx.lineCap = "round";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    for (const p of people) {
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x + shadow.x * 24, p.y + shadow.y * 24);
+    }
+    ctx.stroke();
+  }
+
+  /* ---- cars ---- */
+
+  // the rays, shifted along with a car that is drawn halfway between two steps
+  #drawSenses(ctx, car) {
+    const from = car.sensor.rays[0] && car.sensor.rays[0][0];
+    if (!from) return;
+    ctx.save();
+    if (distance(from, car) < 20) ctx.translate(car.x - from.x, car.y - from.y);
+    ctx.lineWidth = 3;
+    ctx.lineCap = "butt";
+    car.sensor.draw(ctx, "yellow", true);
+    car.eyes.draw(ctx);
+    ctx.restore();
+  }
+
+  #carPicture(color) {
+    const img = this.carImage;
+    if (!img.complete || !img.naturalWidth) return null;
+    if (!this.carPictures.has(color)) {
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      if (color) {
+        g.globalCompositeOperation = "multiply";
+        g.fillStyle = color;
+        g.fillRect(0, 0, c.width, c.height);
+        g.globalCompositeOperation = "destination-in";
+        g.drawImage(img, 0, 0);
+      }
+      this.carPictures.set(color, c);
+    }
+    return this.carPictures.get(color);
+  }
+
+  #drawCar(ctx, car) {
+    const picture = this.#carPicture(car.damaged ? null : car.color);
+    if (!picture) return;
+    const w = car.width / 2;
+    const h = car.height / 2;
+    const lamp = (x, y, color, size) => {
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(this.#glow(color), x - size, y - size, size * 2, size * 2);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = `rgb(${color})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.rotate(-car.angle);
+    ctx.drawImage(picture, -w, -h, w * 2, h * 2);
+    for (const s of [-1, 1]) {
+      if (car.offGas > 5) lamp(s * (w - 7), h - 2, "255, 42, 42", 15);
+      if (this.daylight.dark > 0.3 && !car.damaged) lamp(s * (w - 7), -h + 4, "255, 244, 214", 10);
+    }
+    if (car.signal && Car.blink()) {
+      const x = car.signal == "left" ? -w + 4 : w - 4;
+      for (const y of [-h + 5, h - 5]) lamp(x, y, "255, 170, 0", 15);
+    }
+    ctx.restore();
+  }
+
+  /* ---- things that stand up ---- */
+
+  // where something `up` px above the ground seems to be, seen from above the car
+  static #raised(p, eye, up) {
+    const dx = p.x - eye.x;
+    const dy = p.y - eye.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const k = (up * Math.atan(d / 300)) / (Math.PI / 2) / d;
+    return { x: p.x + dx * k, y: p.y + dy * k };
+  }
+
+  #drawLampPosts(ctx, lamps, eye) {
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#3b4048";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (const l of lamps) {
+      const top = TownRenderer.#raised(l, eye, 90);
+      l.head = TownRenderer.#raised(l.tip, eye, 95);
+      ctx.moveTo(l.x, l.y);
+      ctx.lineTo(top.x, top.y);
+      ctx.lineTo(l.head.x, l.head.y);
+    }
+    ctx.stroke();
+    ctx.fillStyle = this.daylight.dark > 0.3 ? "#ffe9b0" : "#d9dde2";
+    for (const l of lamps) {
+      ctx.beginPath();
+      ctx.arc(l.head.x, l.head.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  #drawTree(ctx, t, eye) {
+    const top = TownRenderer.#raised(t.center, eye, t.height);
+    t.levels.forEach((level, i) => {
+      const x = lerp(t.center.x, top.x, i / 6);
+      const y = lerp(t.center.y, top.y, i / 6);
+      ctx.translate(x, y);
+      ctx.fillStyle = level.color;
+      ctx.fill(level.path);
+      ctx.translate(-x, -y);
+    });
+  }
+
+  // the outside of a house as seen from here: the walls that face you, and the roof
+  #shape(b, eye) {
+    const top = b.points.map((p) => TownRenderer.#raised(p, eye, b.height * 0.6));
+    const ridge = b.ridge.map((p) => TownRenderer.#raised(p, eye, b.height));
+    const walls = [];
+    b.points.forEach((p, i) => {
+      if (dot(b.normals[i], subtract(eye, p)) <= 0) return;
+      const j = (i + 1) % 4;
+      const gable = i == 0 ? ridge[0] : i == 2 ? ridge[1] : null;
+      walls.push({ i, quad: [p, b.points[j], top[j], top[i]], gable });
+    });
+    const roof = [
+      { quad: [top[0], top[3], ridge[1], ridge[0]], n: b.normals[3] },
+      { quad: [top[1], top[2], ridge[1], ridge[0]], n: b.normals[1] },
+    ];
+    // the slope on the far side goes first
+    const facing = (r) => dot(r.n, subtract(eye, b.middle));
+    roof.sort((p, q) => facing(p) - facing(q));
+    return { walls, roof };
+  }
+
+  // two rows of windows in a wall
+  static #windows(b, { i, quad }) {
+    const [a, c, d, e] = quad;
+    const at = (u, v) => lerp2D(lerp2D(a, c, u), lerp2D(e, d, u), v);
+    const count = Math.max(1, Math.round(b.lengths[i] / 50));
+    const du = 0.24 / count;
+    const out = [];
+    for (const [row, v] of [0.14, 0.59].entries()) {
+      for (let k = 0; k < count; k++) {
+        const u = (k + 0.5) / count;
+        out.push({ quad: [at(u - du, v), at(u + du, v), at(u + du, v + 0.27), at(u - du, v + 0.27)], id: i * 31 + row * 7 + k });
+      }
+    }
+    return out;
+  }
+
+  #drawHouse(ctx, b, eye) {
+    b.shape = this.#shape(b, eye);
+    const { shadow } = this.daylight;
+    const sun = normalize(new Point(-shadow.x, -shadow.y)); // towards the sun
+    const rgb = (c, k) => `rgb(${c.map((v) => Math.min(255, Math.round(v * k)))})`;
+    const lit = (n, low, high) => lerp(low, high, (dot(n, sun) + 1) / 2);
+    ctx.lineJoin = "round";
+    for (const wall of b.shape.walls) {
+      const [p, q, r, s] = wall.quad;
+      ctx.fillStyle = ctx.strokeStyle = rgb(b.wall, lit(b.normals[wall.i], 0.72, 1.05));
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      TownRenderer.#trace(ctx, wall.gable ? [p, q, r, wall.gable, s] : wall.quad);
+      ctx.fill();
+      ctx.stroke();
+      wall.windows = TownRenderer.#windows(b, wall);
+      ctx.fillStyle = "#5c7386";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (const win of wall.windows) TownRenderer.#trace(ctx, win.quad);
+      ctx.stroke();
+      ctx.fill();
+    }
+    for (const { quad, n } of b.shape.roof) {
+      const k = lit(n, 0.74, 1.1);
+      ctx.fillStyle = rgb(b.roof, k);
+      ctx.strokeStyle = rgb(b.roof, k * 0.84);
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      TownRenderer.#trace(ctx, quad);
+      ctx.fill();
+      ctx.stroke();
+      // rows of tiles
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let t = 0.2; t < 0.95; t += 0.2) {
+        ctx.moveTo(lerp(quad[0].x, quad[3].x, t), lerp(quad[0].y, quad[3].y, t));
+        ctx.lineTo(lerp(quad[1].x, quad[2].x, t), lerp(quad[1].y, quad[2].y, t));
+      }
+      ctx.stroke();
+    }
+  }
+
+  /* ---- light ---- */
+
+  // a soft round spot of light
+  #glow(color) {
+    if (!this.glows.has(color)) {
+      const c = document.createElement("canvas");
+      c.width = c.height = 64;
+      const g = c.getContext("2d");
+      const soft = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+      soft.addColorStop(0, `rgba(${color}, 0.9)`);
+      soft.addColorStop(0.4, `rgba(${color}, 0.35)`);
+      soft.addColorStop(1, `rgba(${color}, 0)`);
+      g.fillStyle = soft;
+      g.fillRect(0, 0, 64, 64);
+      this.glows.set(color, c);
+    }
+    return this.glows.get(color);
+  }
+
+  // what two headlights shine on: they are at the bottom, pointing up
+  #headlights() {
+    if (this.beam) return this.beam;
+    const c = document.createElement("canvas");
+    c.width = c.height = 256;
+    const g = c.getContext("2d");
+    g.filter = "blur(7px)";
+    for (const x of [116, 140]) {
+      const soft = g.createRadialGradient(x, 246, 0, x, 246, 240);
+      soft.addColorStop(0, "rgba(255, 240, 205, 1)");
+      soft.addColorStop(0.5, "rgba(255, 236, 195, 0.6)");
+      soft.addColorStop(1, "rgba(255, 236, 195, 0)");
+      g.fillStyle = soft;
+      g.beginPath();
+      g.moveTo(x, 246);
+      g.arc(x, 246, 240, -Math.PI / 2 - 0.36, -Math.PI / 2 + 0.36);
+      g.fill();
+    }
+    return (this.beam = c);
+  }
+
+  /* The light on everything, as a small picture (a third of the size: it is blurry anyway): the
+     colour of the sky plus a spot for every lamp. It is multiplied with what is already drawn. */
+  #drawLight(ctx, visible, eye, zoom, dpr) {
+    const { tint, dark } = this.daylight;
+    if (Math.min(...tint) > 250) return;
+    const SMALL = 3;
+    const w = Math.ceil(ctx.canvas.width / dpr / SMALL);
+    const h = Math.ceil(ctx.canvas.height / dpr / SMALL);
+    const map = this.lightMap;
+    if (map.width != w || map.height != h) Object.assign(map, { width: w, height: h });
+    const g = map.getContext("2d");
+    const s = 1 / zoom / SMALL;
+    const sky = `rgb(${tint})`;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = "source-over";
+    g.fillStyle = sky;
+    g.fillRect(0, 0, w, h);
+    if (dark > 0.02) {
+      g.setTransform(s, 0, 0, s, (ctx.canvas.width / dpr / SMALL) / 2 - eye.x * s, (ctx.canvas.height / dpr / SMALL) / 2 - eye.y * s);
+      g.globalCompositeOperation = "lighter";
+      g.globalAlpha = dark;
+      for (const l of visible.lamps) this.#spot(g, l.tip, "255, 205, 130", 170);
+      for (const c of visible.cars) {
+        if (c.damaged) continue;
+        g.save();
+        g.translate(c.x, c.y);
+        g.rotate(-c.angle);
+        g.drawImage(this.#headlights(), -180, -368, 360, 360);
+        g.restore();
+        this.#spot(g, c, "150, 160, 190", 55); // or you would lose the car itself in the dark
+      }
+      // lamps shine on the ground, not on the roofs
+      g.globalCompositeOperation = "source-over";
+      g.globalAlpha = dark * 0.85;
+      for (const b of visible.items) {
+        if (!b.house) continue;
+        g.beginPath();
+        for (const { quad } of [...b.shape.walls, ...b.shape.roof]) TownRenderer.#trace(g, quad);
+        g.fill();
+      }
+    }
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = "multiply";
+    ctx.drawImage(map, 0, 0, w * SMALL, h * SMALL);
+    ctx.restore();
+    if (dark > 0.05) this.#drawLitThings(ctx, visible, dark);
+  }
+
+  #spot(ctx, p, color, r) {
+    ctx.drawImage(this.#glow(color), p.x - r, p.y - r, r * 2, r * 2);
+  }
+
+  // things that give light themselves go on top of the dark
+  #drawLitThings(ctx, { items, lamps, markings }, dark) {
+    ctx.save();
+    ctx.globalAlpha = dark;
+    ctx.fillStyle = "#ffd27a";
+    ctx.beginPath();
+    items.forEach((b, n) => {
+      if (!b.house) return;
+      // a house or tree closer by may stand in front of a window
+      const M = 170;
+      const others = items.slice(n + 1).filter((o) => o.x0 < b.x1 + M && o.x1 > b.x0 - M && o.y0 < b.y1 + M && o.y1 > b.y0 - M);
+      for (const wall of b.shape.walls) {
+        for (const { quad, id } of wall.windows) {
+          if (TownRenderer.hash(b.middle.x + id, b.middle.y) > 0.5) continue; // nobody home
+          const c = average(quad[0], quad[2]);
+          if (!others.some((o) => TownRenderer.#covers(o, c))) TownRenderer.#trace(ctx, quad);
+        }
+      }
+    });
+    ctx.fill();
+    ctx.globalCompositeOperation = "lighter";
+    for (const l of lamps) this.#spot(ctx, l.head, "255, 215, 150", 26);
+    for (const m of markings) {
+      if (!(m instanceof Light) || !TownRenderer.LAMPS[m.state]) continue;
+      const t = { green: 0.2, yellow: 0.5, red: 0.8 }[m.state]; // where Light.draw puts it
+      const p = add(m.center, scale(perpendicular(m.directionVector), m.width * (0.5 - t)));
+      this.#spot(ctx, p, TownRenderer.LAMPS[m.state], 34);
+    }
+    ctx.restore();
+  }
+
+  // is point p behind this house or tree?
+  static #covers(o, p) {
+    if (!o.house) return distance(o.center, p) < 60;
+    return [...o.shape.walls, ...o.shape.roof].some(({ quad }) => inPolygon(p, quad));
+  }
+}
