@@ -70,6 +70,7 @@ const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 14
 const scenery = OLD ? null : new Scenery(world);
 const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
 if (scenery) miniMap.addWater(scenery);
+const bigMap = OLD ? null : new BigMap(world, miniMap);
 
 /* ---- 3D, and the buttons ---- */
 
@@ -176,6 +177,7 @@ function drawFrame(time, seconds) {
     else renderer.draw(carCtx, viewport, { cars: town.cars, people: town.people, bestCar, dpr: viewport.dpr });
   }
   miniMap.update(viewPoint, town.cars);
+  if (bigMap) bigMap.draw(town.cars, bestCar);
   dashboard.car = bestCar;
   dashboard.update(seconds);
 

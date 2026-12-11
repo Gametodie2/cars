@@ -139,3 +139,59 @@ body.narrow #dashboardCanvas {
 body.old #viewButtons {
   display: none;
 }
+
+/* click the minimap for the big map */
+body:not(.old) #miniMapCanvas {
+  cursor: pointer;
+}
+#miniMapCanvas:hover,
+#miniMapCanvas:focus-visible {
+  outline: 3px solid #fff;
+}
+#bigMap {
+  width: 92vw;
+  height: 90vh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: none;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+#bigMap::backdrop {
+  background: rgba(10, 12, 18, 0.6);
+}
+#bigMap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+#bigMap canvas:active {
+  cursor: grabbing;
+}
+#bigMap .mapButtons {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  gap: 8px;
+}
+#bigMap button {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(20, 22, 26, 0.85);
+  color: #fff;
+  font: 600 20px/1 system-ui, sans-serif;
+}
+#bigMap button:hover {
+  background: #1c6b46;
+}
+#bigMap button:focus-visible {
+  outline: 3px solid #fff;
+}

@@ -22,6 +22,14 @@
     <canvas id="networkCanvas"></canvas>
     <canvas id="miniMapCanvas"></canvas>
     <canvas id="dashboardCanvas"></canvas>
+    <dialog id="bigMap" aria-label="Map of the town">
+      <canvas></canvas>
+      <div class="mapButtons">
+        <button class="zoomIn" aria-label="Zoom in">+</button>
+        <button class="zoomOut" aria-label="Zoom out">−</button>
+        <button class="close" aria-label="Close the map">✕</button>
+      </div>
+    </dialog>
 
     <script src="./world/js/world.js"></script>
     <script src="./world/js/viewport.js"></script>
@@ -75,6 +83,7 @@
     <script src="./components/daylight.js"></script>
     <script src="./components/scenery.js"></script>
     <script src="./components/sceneryRenderer.js"></script>
+    <script src="./components/bigMap.js"></script>
     <script src="./components/renderer.js"></script>
 
     <script src="main.js"></script>
