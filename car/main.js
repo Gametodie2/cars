@@ -67,7 +67,9 @@ window.addEventListener("resize", layout);
 
 // ?time=22 stops the clock there
 const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 14, params.has("time"));
-const renderer = OLD ? null : new TownRenderer(world, daylight);
+const scenery = OLD ? null : new Scenery(world);
+const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
+if (scenery) miniMap.addWater(scenery);
 
 /* ---- 3D, and the buttons ---- */
 
@@ -79,7 +81,7 @@ async function toggle3D() {
     button3D.disabled = true;
     try {
       const { View3D } = await import("./view3d.js"); // three.js only loads when you ask for it
-      view3d = new View3D({ world, daylight, lamps: renderer.lamps });
+      view3d = new View3D({ world, daylight, lamps: renderer.lamps, scenery });
       carCanvas.after(view3d.canvas);
       layout();
       button3D.disabled = false;
@@ -153,6 +155,7 @@ function animate(time) {
       step();
     }
     daylight.update(seconds);
+    scenery.update(seconds);
     const putBack = between(behind / STEP);
     drawFrame(time, seconds);
     putBack();

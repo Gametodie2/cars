@@ -3,6 +3,7 @@
    for 3D (main.js), so without that nobody downloads three.js.
    The map's x and y are x and z here; y is up. */
 import * as THREE from "./vendor/three-0.170.module.min.js";
+import { Scenery3D } from "./scenery3d.js";
 
 const WALL = 85; // how high the walls of a house are
 const RIDGE = 135;
@@ -16,10 +17,17 @@ class Triangles {
   }
 
   // a flat convex shape; points are [x, y, z]
-  add(points, color) {
+  // seen from the side that is away from `inside`, if given
+  add(points, color, inside = null) {
     const c = new THREE.Color(color);
     for (let i = 1; i < points.length - 1; i++) {
-      for (const p of [points[0], points[i], points[i + 1]]) {
+      const corners = [points[0], points[i], points[i + 1]];
+      if (inside) {
+        const [a, b, d] = corners.map((p) => new THREE.Vector3(...p));
+        const out = b.clone().sub(a).cross(d.sub(a));
+        if (out.dot(a.sub(inside)) < 0) corners.reverse();
+      }
+      for (const p of corners) {
         this.at.push(...p);
         this.colors.push(c.r, c.g, c.b);
       }
@@ -63,7 +71,7 @@ function picture(w, h, paint) {
 const rgb = (c) => `rgb(${c})`;
 
 export class View3D {
-  constructor({ world, daylight, lamps }) {
+  constructor({ world, daylight, lamps, scenery }) {
     this.world = world;
     this.daylight = daylight;
     this.canvas = document.createElement("canvas");
@@ -74,13 +82,14 @@ export class View3D {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog("#fff", 900, FAR);
     this.scene.background = new THREE.Color();
-    this.camera = new THREE.PerspectiveCamera(58, 1, 5, FAR + 200);
+    this.camera = new THREE.PerspectiveCamera(58, 1, 5, FAR + 400);
     this.back = 150; // how far the camera is behind the car
     this.canvas.addEventListener("wheel", (e) => {
       this.back = Math.max(90, Math.min(420, this.back + Math.sign(e.deltaY) * 20));
       e.preventDefault();
     }, { passive: false });
 
+    this.scenery = new Scenery3D(this.scene, scenery, FAR);
     this.#addSunlight();
     this.#addGround();
     this.#addRoads();
@@ -198,13 +207,22 @@ export class View3D {
       // the roof sticks out a little, with the ridge from side 0-1 to side 2-3
       const out = (p, k) => add(middle, scale(subtract(p, middle), k));
       const eaves = pts.map((p) => at(out(p, 1.06), WALL - 4));
+      const inside = new THREE.Vector3(middle.x, 40, middle.y);
       const ridge = [at(out(average(pts[0], pts[1]), 1.06), RIDGE), at(out(average(pts[2], pts[3]), 1.06), RIDGE)];
-      town.add([eaves[0], eaves[3], ridge[1], ridge[0]], rgb(roof));
-      town.add([eaves[1], eaves[2], ridge[1], ridge[0]], rgb(roof));
+      town.add([eaves[0], eaves[3], ridge[1], ridge[0]], rgb(roof), inside);
+      town.add([eaves[1], eaves[2], ridge[1], ridge[0]], rgb(roof), inside);
+      // a chimney
+      const c = lerp2D(middle, average(pts[0], pts[1]), 0.5);
+      const base = [[-7, -7], [7, -7], [7, 7], [-7, 7]].map(([x, y]) => new Point(c.x + x, c.y + y));
+      base.forEach((p, i) => {
+        const q = base[(i + 1) % 4];
+        town.add([at(p, RIDGE - 30), at(q, RIDGE - 30), at(q, RIDGE + 18), at(p, RIDGE + 18)], "#8d5a4a", new THREE.Vector3(c.x, RIDGE, c.y));
+      });
+      town.add(base.map((p) => at(p, RIDGE + 18)), "#3a2f2c", new THREE.Vector3(c.x, RIDGE, c.y));
       pts.forEach((p, i) => {
         const q = pts[(i + 1) % 4];
         const gable = i % 2 ? [] : [at(average(p, q), RIDGE - 4)];
-        town.add([at(p, 0), at(q, 0), at(q, WALL), ...gable, at(p, WALL)], rgb(wall));
+        town.add([at(p, 0), at(q, 0), at(q, WALL), ...gable, at(p, WALL)], rgb(wall), inside);
         // two rows of windows, a hair in front of the wall
         let n = perpendicular(normalize(subtract(q, p)));
         if (dot(n, subtract(p, middle)) < 0) n = scale(n, -1);
@@ -224,15 +242,17 @@ export class View3D {
         }
       });
     }
-    const mesh = town.mesh();
+    const mesh = town.mesh({ side: THREE.FrontSide });
     mesh.castShadow = true;
     this.homes = lit.mesh({ emissive: "#ffc766", emissiveIntensity: 0 });
     this.scene.add(mesh, dark.mesh(), this.homes);
   }
 
   #addTrees() {
-    const { trees } = this.world;
-    const add3 = (geometry, color, place) => {
+    const all = this.world.trees;
+    const pines = all.filter((t) => TownRenderer.treeKind(t) == "pine");
+    const round = all.filter((t) => TownRenderer.treeKind(t) != "pine");
+    const add3 = (geometry, color, trees) => {
       const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshLambertMaterial({ color: "#fff", flatShading: true }), trees.length);
       const dummy = new THREE.Object3D();
       trees.forEach((t, i) => {
@@ -242,18 +262,23 @@ export class View3D {
         dummy.scale.setScalar(0.8 + r * 0.45);
         dummy.updateMatrix();
         mesh.setMatrixAt(i, dummy.matrix);
-        mesh.setColorAt(i, color(r));
+        mesh.setColorAt(i, color(r, t));
       });
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.frustumCulled = false;
-      place?.(mesh);
       this.scene.add(mesh);
     };
     const green = (light) => (r) => new THREE.Color().setHSL(0.27 + r * 0.1, 0.42, light);
-    add3(new THREE.CylinderGeometry(6, 9, 34, 7).translate(0, 17, 0), () => new THREE.Color("#6b4a32"));
-    add3(new THREE.ConeGeometry(58, 80, 9).translate(0, 66, 0), green(0.2));
-    add3(new THREE.ConeGeometry(45, 70, 9).translate(0, 106, 0), green(0.25));
-    add3(new THREE.ConeGeometry(30, 58, 9).translate(0, 146, 0), green(0.3));
+    add3(new THREE.CylinderGeometry(6, 9, 34, 7).translate(0, 17, 0), () => new THREE.Color("#6b4a32"), all);
+    add3(new THREE.ConeGeometry(58, 80, 9).translate(0, 66, 0), green(0.2), pines);
+    add3(new THREE.ConeGeometry(45, 70, 9).translate(0, 106, 0), green(0.25), pines);
+    add3(new THREE.ConeGeometry(30, 58, 9).translate(0, 146, 0), green(0.3), pines);
+    const leaf = (light) => (r, t) =>
+      TownRenderer.treeKind(t) == "blossom" ? new THREE.Color().setHSL(0.94, 0.55, light + 0.4) : new THREE.Color().setHSL(0.2 + r * 0.1, 0.46, light);
+    add3(new THREE.IcosahedronGeometry(47, 1).translate(0, 78, 0), leaf(0.24), round);
+    add3(new THREE.IcosahedronGeometry(34, 1).translate(27, 66, 12), leaf(0.22), round);
+    add3(new THREE.IcosahedronGeometry(32, 1).translate(-22, 70, -20), leaf(0.23), round);
+    add3(new THREE.IcosahedronGeometry(30, 1).translate(-4, 112, 4), leaf(0.3), round);
   }
 
   #addLampPosts(lamps) {
@@ -568,6 +593,8 @@ export class View3D {
     const sky = this.scene.background;
     // the light's colour with a bit of blue in it
     sky.setRGB((tint[0] / 255) * 0.66, (tint[1] / 255) * 0.82, (tint[2] / 255) * 0.95, THREE.SRGBColorSpace);
+    // red skies at dawn and dusk
+    sky.lerp(new THREE.Color("#ff8f52"), Math.min(0.75, Math.max(0, (tint[0] - tint[2]) / 255) * 1.5) * (1 - dark));
     if (dark > 0) sky.lerp(new THREE.Color("#0c1228"), dark * 0.8);
     this.scene.fog.color.copy(sky);
     this.sky.intensity = lerp(1.5, 0.42, dark);
@@ -581,6 +608,7 @@ export class View3D {
     this.sun.target.position.set(x, 0, z);
     this.sun.position.set(x + d.x, d.y, z + d.z);
     this.sun.visible = sun > 0.02;
+    this.scenery.draw({ sky, dark, sun, sunAt: d.clone().normalize(), tint, camera: this.camera });
 
     this.bulbs.color.set(dark > 0.3 ? "#ffe9b8" : "#c9ced4");
     this.pools.opacity = dark * 0.5;

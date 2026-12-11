@@ -8,7 +8,8 @@ class TownRenderer {
   static ROOFS = [[190, 74, 58], [164, 62, 52], [124, 78, 66], [92, 98, 112], [176, 96, 62]];
   static LAMPS = { red: "255, 50, 40", yellow: "255, 200, 40", green: "50, 255, 110" };
 
-  constructor(world, daylight) {
+  constructor(world, daylight, scenery) {
+    this.scenery = new SceneryRenderer(scenery);
     this.daylight = daylight;
     const boxed = TownRenderer.#boxed;
     this.roads = world.envelopes.map((e) => boxed({ points: e.poly.points }, e.poly.points));
@@ -71,7 +72,42 @@ class TownRenderer {
     return TownRenderer.#boxed(item, points);
   }
 
+  // what kind of tree stands there
+  static treeKind(t) {
+    const r = TownRenderer.hash(t.center.y, t.center.x);
+    return r < 0.45 ? "pine" : r < 0.88 ? "leaf" : "blossom";
+  }
+
+  // a round tree: every level is a few overlapping circles, lighter towards the top
+  #leafTree(t, kind) {
+    const { hash } = TownRenderer;
+    const tone = hash(t.center.x, t.center.y);
+    const base = kind == "blossom" ? [214, 132, 158] : [62 + tone * 60, 112 + tone * 22, 44];
+    const levels = [{ path: new Path2D(), color: "#5b4130", k: 0 }];
+    levels[0].path.arc(0, 0, 13, 0, 7);
+    for (let i = 0; i < 4; i++) {
+      const r = [60, 55, 43, 25][i];
+      const path = new Path2D();
+      const n = i == 3 ? 5 : 8;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * 6.283 + tone * 6 + i;
+        const size = r * (0.42 + 0.16 * hash(k + t.center.x, i));
+        const x = Math.cos(a) * r * 0.62;
+        const y = Math.sin(a) * r * 0.62;
+        path.moveTo(x + size, y);
+        path.arc(x, y, size, 0, 7);
+      }
+      path.moveTo(r * 0.7, 0);
+      path.arc(0, 0, r * 0.7, 0, 7);
+      const light = 0.68 + i * 0.16;
+      levels.push({ path, color: `rgb(${base.map((v) => Math.min(255, v * light))})`, k: 0.36 + i * 0.11 });
+    }
+    return TownRenderer.#boxed({ center: t.center, size: t.size, height: t.height * 0.85, levels, round: true }, t.base.points);
+  }
+
   #tree(t) {
+    const kind = TownRenderer.treeKind(t);
+    if (kind != "pine") return this.#leafTree(t, kind);
     const tone = TownRenderer.hash(t.center.x, t.center.y);
     const levels = [];
     for (let i = 0; i < 7; i++) {
@@ -85,7 +121,7 @@ class TownRenderer {
         path.lineTo(Math.cos(a) * r, Math.sin(a) * r);
       }
       const color = `rgb(${lerp(24, 92, k) + tone * 34}, ${lerp(66, 176, k) + tone * 10}, ${lerp(52, 72, k) - tone * 18})`;
-      levels.push({ path, color });
+      levels.push({ path, color, k });
     }
     return TownRenderer.#boxed({ center: t.center, size: t.size, height: t.height, levels }, t.base.points);
   }
@@ -136,7 +172,9 @@ class TownRenderer {
     };
 
     this.#drawGround(ctx);
+    this.scenery.drawGround(ctx, view, near);
     this.#drawRoads(ctx, seen);
+    this.scenery.drawBridges(ctx, near);
     for (const m of visible.markings) m.draw(ctx);
     this.#drawShadows(ctx, visible);
     for (const p of visible.people) p.draw(ctx);
@@ -147,6 +185,7 @@ class TownRenderer {
       if (i.house) this.#drawHouse(ctx, i, eye);
       else this.#drawTree(ctx, i, eye);
     }
+    this.scenery.drawSky(ctx, this.daylight, near);
     this.#drawLight(ctx, visible, eye, zoom, dpr);
   }
 
@@ -261,7 +300,7 @@ class TownRenderer {
     const ring = (c, r, n) => Array.from({ length: n }, (_, k) => translate(c, (k / n) * Math.PI * 2, r));
     const points = i.house
       ? [...i.points, ...i.points.map((p) => at(p, 75)), ...i.ridge.map((p) => at(p, 120))]
-      : [...ring(i.center, 58, 12), ...ring(at(i.center, 170), 14, 6)];
+      : [...ring(i.center, 58, 12), ...ring(at(i.center, i.round ? 75 : 170), i.round ? 55 : 14, i.round ? 12 : 6)];
     i.shadowKey = key;
     return (i.shadow = TownRenderer.#hull(points));
   }
@@ -395,9 +434,9 @@ class TownRenderer {
 
   #drawTree(ctx, t, eye) {
     const top = TownRenderer.#raised(t.center, eye, t.height);
-    t.levels.forEach((level, i) => {
-      const x = lerp(t.center.x, top.x, i / 6);
-      const y = lerp(t.center.y, top.y, i / 6);
+    t.levels.forEach((level) => {
+      const x = lerp(t.center.x, top.x, level.k);
+      const y = lerp(t.center.y, top.y, level.k);
       ctx.translate(x, y);
       ctx.fillStyle = level.color;
       ctx.fill(level.path);

@@ -16,6 +16,17 @@ class MiniMap {
     }
   }
 
+  // lakes and river, in the background
+  addWater(scenery) {
+    this.water = new Path2D();
+    for (const { points } of scenery.lakes) {
+      points.forEach((p, i) => (i ? this.water.lineTo(p.x, p.y) : this.water.moveTo(p.x, p.y)));
+      this.water.closePath();
+    }
+    this.river = new Path2D();
+    for (const p of scenery.river) this.river.lineTo(p.x, p.y);
+  }
+
   update(viewPoint, cars = []) {
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.clearRect(0, 0, this.size, this.size);
@@ -28,6 +39,12 @@ class MiniMap {
       scaledViewPoint.y + this.size / 2
     );
     this.ctx.scale(scaler, scaler);
+    if (this.water) {
+      this.ctx.fillStyle = this.ctx.strokeStyle = "#4aa3c7";
+      this.ctx.fill(this.water);
+      this.ctx.lineWidth = 120;
+      this.ctx.stroke(this.river);
+    }
     this.ctx.lineWidth = 3 / scaler;
     this.ctx.strokeStyle = "white";
     this.ctx.lineCap = "round";

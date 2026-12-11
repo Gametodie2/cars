@@ -51,8 +51,10 @@ const read = (s) => {
 let code = srcs.map((s) => `/* ${s} */\n` + read(s)).join(";\n");
 
 // the 3D view loads on demand and stays a file of its own, with a version in its name for the cache
-const view3d = readFileSync(path.join(here, "view3d.js"));
-const hash3d = createHash("sha1").update(view3d).digest("hex").slice(0, 10);
+const version = (src) => createHash("sha1").update(src).digest("hex").slice(0, 10);
+const scenery3d = readFileSync(path.join(here, "scenery3d.js"), "utf8");
+const view3d = readFileSync(path.join(here, "view3d.js"), "utf8").replace('"./scenery3d.js"', `"./scenery3d.js?v=${version(scenery3d)}"`);
+const hash3d = version(view3d);
 code = code.replace('import("./view3d.js")', `import("./view3d.js?v=${hash3d}")`);
 
 rmSync(dist, { recursive: true, force: true });
@@ -76,6 +78,7 @@ out = out.replace("<head>", `<head>\n    <meta charset="utf-8" />`);
 writeFileSync(path.join(dist, "index.html"), out);
 for (const f of ["main.css", "favicon.ico"]) cpSync(path.join(here, f), path.join(dist, f));
 writeFileSync(path.join(dist, "view3d.js"), view3d);
+writeFileSync(path.join(dist, "scenery3d.js"), scenery3d);
 cpSync(path.join(here, "vendor"), path.join(dist, "vendor"), { recursive: true });
 cpSync(path.join(here, "assets"), path.join(dist, "assets"), { recursive: true });
 cpSync(path.join(here, "world", "car.png"), path.join(dist, "car.png"));
