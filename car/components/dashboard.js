@@ -9,7 +9,7 @@ class Dashboard {
   }
 
   static SIZE = 240;
-  static MAX = 80; // km/h on the dial
+  static MAX = 140; // km/h on the dial
   static FROM = Math.PI * 0.75;
   static SWEEP = Math.PI * 1.5;
   static FONT = 'system-ui, "Segoe UI", sans-serif';
@@ -19,7 +19,7 @@ class Dashboard {
   }
 
   static #color(speed) {
-    return speed < 40 ? "#3ddc84" : speed < 62 ? "#ffc21a" : "#ff4d4d";
+    return speed < 55 ? "#3ddc84" : speed < 100 ? "#ffc21a" : "#ff4d4d";
   }
 
   update(seconds = 1 / 60) {
@@ -71,7 +71,7 @@ class Dashboard {
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    for (let v = 0; v <= Dashboard.MAX; v += 5) {
+    for (let v = 0; v <= Dashboard.MAX; v += 10) {
       const a = Dashboard.#at(v);
       const major = v % 20 == 0;
       ctx.strokeStyle = major ? "#fff" : "rgba(255, 255, 255, 0.35)";

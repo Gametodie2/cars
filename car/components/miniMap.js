@@ -27,7 +27,7 @@ class MiniMap {
     for (const p of scenery.river) this.river.lineTo(p.x, p.y);
   }
 
-  update(viewPoint, cars = [], color = "blue") {
+  update(viewPoint, cars = [], color = "blue", way = null, depots = []) {
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.clearRect(0, 0, this.size, this.size);
 
@@ -49,6 +49,18 @@ class MiniMap {
     this.ctx.strokeStyle = "white";
     this.ctx.lineCap = "round";
     this.ctx.stroke(this.roads);
+    if (way) {
+      this.ctx.strokeStyle = "#4a8cff";
+      this.ctx.lineWidth = 4 / scaler;
+      this.ctx.lineJoin = "round";
+      this.ctx.beginPath();
+      for (const p of way) this.ctx.lineTo(p.x, p.y);
+      this.ctx.stroke();
+    }
+    for (const { door } of depots) {
+      this.ctx.fillStyle = "#f2c230";
+      this.ctx.fillRect(door.x - 80, door.y - 80, 160, 160);
+    }
     for (const car of cars) {
       this.ctx.fillStyle = car.color;
       this.ctx.beginPath();

@@ -10,7 +10,7 @@ function signsOf(world) {
   for (const m of world.markings) {
     const front = scale(m.directionVector, -1); // the way you drive when you can read it
     if (m instanceof Stop) signs.push({ kind: "stop", line: [m.border.p1, m.border.p2], front });
-    if (m instanceof SpeedLimit) signs.push({ kind: "limit", line: m.board, front, limit: m.limit });
+    if (m instanceof SpeedLimit) signs.push({ kind: "limit", line: m.board, front, limit: m.limit, pieces: m.pieces });
     if (m instanceof Light) {
       const side = scale(perpendicular(m.directionVector), m.width / 2);
       signs.push({ kind: "light", line: [add(m.center, side), subtract(m.center, side)], front, marking: m });
@@ -36,6 +36,11 @@ class SignSensor {
     this.unseen = 0; // frames since it last saw a stop line
   }
 
+  // where it looks from
+  get from() {
+    return { x: this.car.x, y: this.car.y };
+  }
+
   static CAR_SPREAD = 0.8; // it watches for other cars a bit wider than for signs...
   static CAR_SIDE = 170; // ...but not as far to the sides
 
@@ -44,14 +49,18 @@ class SignSensor {
   lookForCars(cars) {
     const { car } = this;
     this.carHit = null;
-    const inFront = cars.filter((c) => c.polygon && Math.cos(c.angle - car.angle) > 0.4);
+    const inFront = cars.filter((c) => {
+      if (!c.polygon || Math.cos(c.angle - car.angle) <= 0.4) return false;
+      // on the motorway: only those in its own lane
+      return !car.fast || !c.fast || Math.abs((c.x - car.x) * Math.cos(car.angle) - (c.y - car.y) * Math.sin(car.angle)) < 36;
+    });
     if (!inFront.length) return;
     for (let i = 0; i < 11; i++) {
       const turn = lerp(SignSensor.CAR_SPREAD / 2, -SignSensor.CAR_SPREAD / 2, i / 10);
       const reach = Math.abs(turn) < 0.1 ? SIGHT : SignSensor.CAR_SIDE;
       const a = car.angle + turn;
-      const from = { x: car.x, y: car.y };
-      const to = { x: car.x - Math.sin(a) * reach, y: car.y - Math.cos(a) * reach };
+      const from = this.from;
+      const to = { x: from.x - Math.sin(a) * reach, y: from.y - Math.cos(a) * reach };
       for (const c of inFront) {
         c.polygon.forEach((p, k) => {
           const t = getIntersection(from, to, p, c.polygon[(k + 1) % 4]);
@@ -72,11 +81,12 @@ class SignSensor {
     this.#lookAside(inReach);
     this.rays = [];
     this.hits = [];
+    const { from } = this;
     for (let i = 0; i < SignSensor.RAYS; i++) {
       const a = car.angle + lerp(SignSensor.SPREAD / 2, -SignSensor.SPREAD / 2, i / (SignSensor.RAYS - 1));
       const ray = [
-        { x: car.x, y: car.y },
-        { x: car.x - Math.sin(a) * SIGHT, y: car.y - Math.cos(a) * SIGHT },
+        from,
+        { x: from.x - Math.sin(a) * SIGHT, y: from.y - Math.cos(a) * SIGHT },
       ];
       this.rays.push(ray);
       if (!inReach.length) continue;
@@ -100,15 +110,17 @@ class SignSensor {
     this.limitHit = null;
     for (let i = 0; i < 6; i++) {
       const a = car.angle - lerp(0.18, 0.7, i / 5);
-      const from = { x: car.x, y: car.y };
-      const to = { x: car.x - Math.sin(a) * 230, y: car.y - Math.cos(a) * 230 };
+      const from = this.from;
+      const to = { x: from.x - Math.sin(a) * 230, y: from.y - Math.cos(a) * 230 };
       for (const s of signs) {
         if (s.kind != "limit") continue;
+        if (s.pieces && car.nav && !s.pieces.has(car.nav.piece)) continue; // it is for another road
         const t = getIntersection(from, to, s.line[0], s.line[1]);
         if (t && (!this.limitHit || t.offset < this.limitHit.offset)) this.limitHit = { ...t, limit: s.limit };
       }
     }
-    if (this.limitHit) this.limit = this.limitHit.limit;
+    // 120 is for cars: a truck keeps to 70 there
+    if (this.limitHit) this.limit = car.truck ? Math.min(70, this.limitHit.limit) : this.limitHit.limit;
   }
 
   /* people on (or about to step onto) the road in front of it: how far ahead they are */
@@ -163,6 +175,9 @@ class SignSensor {
       car.wait == null ? 0 : close({ away: Math.max(0, car.wait) }), // someone else has the junction: how close its waiting line is
       ...[30, 50, 70].map((l) => (this.limit == l ? 1 : 0)), // the speed limit, from the last sign it saw
       this.person ? close(this.person) : 0, // somebody crossing the road
+      this.limit == 120 ? 1 : 0, // the motorway
+      // (trucks) the bay of the depot it has to stop at
+      car.bay != null && car.bay > -60 ? Math.max(0, close({ away: Math.max(0, car.bay) })) : 0,
     ];
   }
 
@@ -195,7 +210,7 @@ class SignSensor {
       ctx.globalAlpha = 0.6;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(this.car.x, this.car.y);
+      ctx.moveTo(this.from.x, this.from.y);
       ctx.lineTo(hit.x, hit.y);
       ctx.stroke();
       ctx.beginPath();

@@ -2,7 +2,14 @@
    car's rays (as if there were a fence). It only decides WHERE to go: steering, braking and
    stopping stay up to the neural network. Dead ends are left out. */
 class RoadMap {
-  constructor(graph) {
+  constructor(graph, { motorways = [], ramps = [], bridges = [], yards = [], oneWay = [], motorwayEnds = [] } = {}) {
+    const keys = (list) => new Set(list.map(([a, b]) => RoadMap.key(a, b)));
+    this.motorway = keys(motorways);
+    this.ramps = keys(ramps);
+    this.bridges = keys(bridges);
+    this.oneWay = new Set(oneWay.map(([a, b]) => a + ">" + b));
+    this.yards = keys(yards); // of the depots: only for trucks that have to be there
+    this.motorwayEnds = motorwayEnds;
     this.points = graph.points;
     const id = (p) => this.points.findIndex((q) => q.x == p.x && q.y == p.y);
     const seen = new Set(); // the map has a few roads that were drawn twice
@@ -19,16 +26,40 @@ class RoadMap {
       edges = edges.filter(([a, b]) => degree[a] > 1 && degree[b] > 1);
     }
     this.edges = edges;
-    this.next = RoadMap.#links(edges); // point -> the points you can drive to from there
-    this.junctions = [...this.next.keys()].filter((i) => this.next.get(i).length > 2);
+    this.next = RoadMap.#links(edges, (a, b) => this.drives(a, b)); // point -> the points you can drive to from there
+    // where one-way roads come together you have to mind each other, where they part you don't
+    const ins = {};
+    const outs = {};
+    for (const [a, b] of oneWay) {
+      (outs[a] ||= []).push(b);
+      (ins[b] ||= []).push(a);
+    }
+    const onlyOneWay = (i) => (ins[i] || []).length + (outs[i] || []).length == this.arms.get(i).length;
+    this.merges = new Set(Object.keys(ins).map(Number).filter((i) => ins[i].length > 1 && onlyOneWay(i)));
+    this.free = new Set([...motorwayEnds, ...Object.keys(outs).map(Number).filter((i) => outs[i].length > 1 && onlyOneWay(i))]);
   }
 
-  static #links(edges) {
+  static key(a, b) {
+    return a < b ? a + "," + b : b + "," + a;
+  }
+
+  // is this piece of road a bridge, or right next to one?
+  byBridge(piece) {
+    this.near ||= new Set([...this.bridges].flatMap((k) => k.split(",")).flatMap((i) => this.arms.get(+i).map((n) => RoadMap.key(+i, n))));
+    return this.near.has(piece);
+  }
+
+  // may you drive from a to b?
+  drives(a, b) {
+    return !this.oneWay.has(b + ">" + a);
+  }
+
+  static #links(edges, drives = () => true) {
     const links = new Map();
     for (const [a, b] of edges) {
       for (const [f, t] of [[a, b], [b, a]]) {
         if (!links.has(f)) links.set(f, []);
-        links.get(f).push(t);
+        if (drives(f, t)) links.get(f).push(t);
       }
     }
     return links;
@@ -38,10 +69,13 @@ class RoadMap {
     return normalize(subtract(this.points[b], this.points[a]));
   }
 
-  // where you can go at b when you come from a: never back, and no hairpins
-  exits(a, b) {
+  // where you can go at b when you come from a: never back, no hairpins, and into no yards but these
+  exits(a, b, yards = null) {
     const h = this.heading(a, b);
-    return this.next.get(b).filter((c) => c != a && dot(h, this.heading(b, c)) > -0.5);
+    return this.next.get(b).filter((c) => {
+      const key = RoadMap.key(b, c);
+      return c != a && dot(h, this.heading(b, c)) > -0.5 && (!this.yards.has(key) || (yards && yards.has(key)));
+    });
   }
 
   // the middle of the right-hand lane, `along` px from a towards b
@@ -58,15 +92,20 @@ const LANE_OFFSET = 25;
 const CLOSED = [{ x: 1355, y: 6352 }, { x: 1340, y: 6133 }, { x: 1713, y: 5200 }, { x: 1254, y: 2246 }];
 
 class Navigator {
-  static AHEAD = 1000; // how far ahead (px) the route is planned: further than the rays and signs reach
+  static AHEAD = 1400; // how far ahead (px) the route is planned: further than the rays and signs reach
+  static BAY = 66; // past the middle of the bay: that's where a driver has to aim to park the whole truck in it
+  static LEFT = 4; // where the wall is while it is in the left lane
   static BEHIND = 3; // road pieces kept behind the car
 
-  constructor(map, roadWidth = 100, first = null) {
+  // with a delivery (trucks.js) it goes to depots, otherwise just anywhere
+  constructor(map, roadWidth = 100, first = null, delivery = null) {
+    this.delivery = delivery;
+    this.todo = []; // the rest of the way to the depot, after the route
     this.map = map;
     this.roadWidth = roadWidth;
     this.visits = new Map();
     // start somewhere halfway a long straight road
-    const long = map.edges.filter(([x, y]) => map.length(x, y) > 400);
+    const long = map.edges.filter(([x, y]) => map.length(x, y) > 400 && !map.yards.has(RoadMap.key(x, y)) && map.drives(x, y) && map.drives(y, x));
     let [a, b] = first || long[Math.floor(Math.random() * long.length)];
     if (!first && Math.random() < 0.5) [a, b] = [b, a];
     this.route = [a, b];
@@ -97,7 +136,15 @@ class Navigator {
     while (ahead() < Navigator.AHEAD || route.length < this.at + 4) {
       const a = route[route.length - 2];
       const b = route[route.length - 1];
+      if (this.delivery) {
+        if (!this.todo.length) this.todo = this.delivery.plan(map, a, b) || [];
+        if (this.todo.length) {
+          route.push(this.todo.shift());
+          continue;
+        }
+      }
       let exits = map.exits(a, b);
+      if (!exits.length) exits = map.next.get(b).filter((c) => c != a && !map.yards.has(RoadMap.key(b, c)));
       if (!exits.length) exits = map.next.get(b).filter((c) => c != a);
       // random, but roads it has seen less often are more likely
       const weight = exits.map((c) => 1 / (1 + (this.visits.get(b + ">" + c) || 0)) ** 2);
@@ -122,11 +169,39 @@ class Navigator {
     this.borders = Polygon.union(polys).map((s) => [s.p1, s.p2]);
   }
 
+  // where on the route the depot is it goes to now: the piece that starts at this index, or -1
+  #bay() {
+    const trip = this.delivery && this.delivery.trips[0];
+    if (!trip) return -1;
+    const { route } = this;
+    for (let i = this.at; i < route.length - 1; i++) if (route[i] == trip.a && route[i + 1] == trip.b) return i;
+    return -1;
+  }
+
+  // how far it still is to the bay of the depot, along the road (px); null if it isn't on the route yet
+  bayAway(car) {
+    const i = this.#bay();
+    if (i < 0) return null;
+    const { map, route } = this;
+    const half = map.length(route[i], route[i + 1]) / 2;
+    const on = route[this.at + 1];
+    const along = dot(subtract(car, map.points[route[this.at]]), map.heading(route[this.at], on));
+    let away = half + Navigator.BAY - along;
+    for (let k = this.at; k < i; k++) away += map.length(route[k], route[k + 1]);
+    return away;
+  }
+
+  // the points it will pass: up to the depot, or as far as is planned
+  path() {
+    const i = this.#bay();
+    return i < 0 ? [...this.route.slice(this.at), ...this.todo] : this.route.slice(this.at, i + 2);
+  }
+
   // the junctions around on its route, with how far along the road they are (negative: behind)
   ahead(car) {
     const { map, route } = this;
     const out = [];
-    const isJunction = (i) => map.arms.get(i).length > 2;
+    const isJunction = (i) => map.arms.get(i).length > 2 && !map.free.has(i);
     const a = route[this.at];
     const b = route[this.at + 1];
     let along = dot(subtract(car, map.points[a]), map.heading(a, b));
@@ -137,7 +212,7 @@ class Navigator {
     }
     out.reverse();
     d = map.length(a, b) - along;
-    for (let i = this.at + 1; i < route.length && d < 400; i++) {
+    for (let i = this.at + 1; i < route.length && d < 600; i++) {
       if (isJunction(route[i]) && !out.some((o) => o.j == route[i])) out.push({ j: route[i], from: route[i - 1], away: d });
       if (i < route.length - 1) d += map.length(route[i], route[i + 1]);
     }
@@ -157,7 +232,7 @@ class Navigator {
       for (let d = map.length(b, c); d < 120 && k < route.length - 1; k++) d += map.length(route[k], route[k + 1]);
       const out = map.heading(b, route[k]);
       const bend = Math.atan2(h.x * out.y - h.y * out.x, dot(h, out)); // clockwise on screen: right
-      return Math.abs(bend) < 0.5 ? null : bend > 0 ? "right" : "left";
+      return Math.abs(bend) < (map.free.has(b) || map.merges.has(b) ? 0.12 : 0.5) ? null : bend > 0 ? "right" : "left";
     };
     if (this.at > 0 && distance(car, map.points[route[this.at]]) < 60) {
       const now = turnAt(this.at);
@@ -183,6 +258,63 @@ class Navigator {
       this.at++;
       this.#plan();
     }
-    return this.borders;
+    return this.pass ? [...this.borders, ...this.pass.walls] : this.borders;
+  }
+
+  get piece() {
+    return RoadMap.key(this.route[this.at], this.route[this.at + 1]);
+  }
+
+  // how far it is along the motorway to the first place where roads join or part (0: not on the motorway)
+  motorwayLeft(car) {
+    const { map, route } = this;
+    if (!map.motorway.has(this.piece)) return 0;
+    let d = -dot(subtract(car, map.points[route[this.at]]), map.heading(route[this.at], route[this.at + 1]));
+    for (let i = this.at; i < route.length - 1; i++) {
+      d += map.length(route[i], route[i + 1]);
+      if (map.arms.get(route[i + 1]).length != 2) return d;
+    }
+    // and on past what is planned
+    let [a, b] = route.slice(-2);
+    while (d < 4000 && map.motorway.has(RoadMap.key(a, b)) && map.arms.get(b).length == 2) {
+      [a, b] = [b, map.next.get(b)[0]];
+      d += map.length(a, b);
+    }
+    return d;
+  }
+
+  /* Overtaking. The motorway has two lanes; a car drives by the road side on its right, so a
+     (virtual) wall between the lanes is enough to get it into the left one: its rays feel it. */
+  #wall(car, from, to) {
+    // [along, to the right of the middle of the carriageway] -> places
+    const { map, route } = this;
+    const place = (s, off) => {
+      let left = dot(subtract(car, map.points[route[this.at]]), map.heading(route[this.at], route[this.at + 1])) + s;
+      let i = this.at;
+      while (i < route.length - 2 && left > map.length(route[i], route[i + 1])) left -= map.length(route[i], route[i + 1]), i++;
+      return add(map.lane(route[i], route[i + 1], left), scale(new Point(-map.heading(route[i], route[i + 1]).y, map.heading(route[i], route[i + 1]).x), off - LANE_OFFSET));
+    };
+    const walls = [];
+    for (let s = from[0]; s < to[0]; s += 60) {
+      const off = (z) => lerp(from[1], to[1], Math.min(1, (z - from[0]) / (to[0] - from[0])));
+      walls.push([place(s, off(s)), place(Math.min(to[0], s + 60), off(Math.min(to[0], s + 60)))]);
+    }
+    return walls;
+  }
+
+  overtake(car) {
+    this.pass = { on: true, walls: [...this.#wall(car, [70, 50], [370, Navigator.LEFT]), ...this.#wall(car, [370, Navigator.LEFT], [900, Navigator.LEFT])], to: car.gone + 900 };
+  }
+
+  // call now and then while overtaking: the wall has to go on
+  keepLeft(car) {
+    const left = this.pass.to - car.gone;
+    if (left > 400) return;
+    this.pass.walls = [...this.pass.walls.slice(-12), ...this.#wall(car, [left, Navigator.LEFT], [left + 500, Navigator.LEFT])];
+    this.pass.to += 500;
+  }
+
+  moveBack(car) {
+    this.pass = { on: false, walls: [...this.#wall(car, [-80, Navigator.LEFT], [50, Navigator.LEFT]), ...this.#wall(car, [50, Navigator.LEFT], [350, 50])], to: car.gone + 420 };
   }
 }

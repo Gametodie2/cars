@@ -1,7 +1,8 @@
 /* The people in town. They walk along the footpaths and now and then cross at a zebra crossing.
-   Each has a small neural network of its own (4 inputs, 5 hidden, 3 outputs), bred with the same
+   Each has a small neural network of its own (6 inputs, 8 hidden, 3 outputs), bred with the same
    kind of evolution as the cars (train-people.js):
-     in:  path bends left, path bends right, standing at the kerb, a car coming
+     in:  path bends left, path bends right, standing at the kerb, a car coming,
+          something in the way on the left, or on the right (posts, signs, other people)
      out: turn left, turn right, walk */
 
 // the edge of every block of houses, as a closed line you can walk along
@@ -52,11 +53,31 @@ class Footpath {
       const unit = magnitude(n) > 0.2 ? normalize(n) : normal(s);
       this.points.push(add(s.p1, scale(unit, out)));
     });
+    this.#smoothen();
     this.marks = [0]; // how far along each point is
     this.points.forEach((p, i) => {
       this.marks.push(this.marks[i] + distance(p, this.points[(i + 1) % this.points.length]));
     });
     this.length = this.marks[this.points.length];
+  }
+
+  // points 10 px apart, and no kinks in the corners
+  #smoothen() {
+    const even = [];
+    this.points.forEach((p, i) => {
+      const q = this.points[(i + 1) % this.points.length];
+      const n = Math.max(1, Math.round(distance(p, q) / 10));
+      for (let k = 0; k < n; k++) even.push(lerp2D(p, q, k / n));
+    });
+    let { length: n } = even;
+    for (let round = 0; round < 8; round++) {
+      const was = even.map((p) => ({ x: p.x, y: p.y }));
+      for (let i = 0; i < n; i++) {
+        const [a, b, c] = [was[(i + n - 1) % n], was[i], was[(i + 1) % n]];
+        even[i] = new Point((a.x + 2 * b.x + c.x) / 4, (a.y + 2 * b.y + c.y) / 4);
+      }
+    }
+    this.points = even;
   }
 
   at(s) {
@@ -89,7 +110,34 @@ class Footpath {
 
 // the footpaths, and where the zebra crossings join them
 class Footpaths {
+  // is this next to the motorway? Worked out once per square of 20 px
+  isMotorway(p) {
+    const key = Math.round(p.x / 20) + "," + Math.round(p.y / 20);
+    this.known ||= new Map();
+    if (!this.known.has(key)) this.known.set(key, this.motorway.some((m) => m.distanceToPoint(p) < 110));
+    return this.known.get(key);
+  }
+
+  // the posts around p: they are sorted into squares of 100 px
+  near(p) {
+    if (!this.squares) {
+      this.squares = new Map();
+      for (const post of this.posts || []) {
+        const [x, y] = [Math.floor(post.x / 100), Math.floor(post.y / 100)];
+        for (const i of [-1, 0, 1]) {
+          for (const j of [-1, 0, 1]) {
+            const key = x + i + "," + (y + j);
+            if (!this.squares.has(key)) this.squares.set(key, []);
+            this.squares.get(key).push(post);
+          }
+        }
+      }
+    }
+    return this.squares.get(Math.floor(p.x / 100) + "," + Math.floor(p.y / 100)) || [];
+  }
+
   constructor(world) {
+    this.motorway = [...(world.motorways || []), ...(world.ramps || []), ...(world.bridges || [])].map(([a, b]) => new Segment(world.graph.points[a], world.graph.points[b]));
     this.paths = Footpath.all(world);
     this.doors = []; // { path, s, kerb, other: the one on the other side }
     for (const c of world.markings.filter((m) => m instanceof Crossing)) {
@@ -108,6 +156,13 @@ class Footpaths {
 }
 
 class Person {
+  static INPUTS = ["Path bends left", "Path bends right", "At the kerb", "Car coming", "In the way, left", "In the way, right"];
+  static OUTPUTS = ["Left", "Right", "Walk"];
+  static TURN = 0.06; // how fast it turns
+  static REACH = 42; // how far ahead it minds posts and people
+  static ROOM = 6; // how much room it wants next to them
+  static AHEAD = 42; // the point on the path it walks towards
+
   static COLORS = ["#ff7043", "#5c6bc0", "#26a69a", "#ec407a", "#8d6e63", "#ffee58", "#ab47bc", "#eeeeee"];
   static HAIR = ["#3e2723", "#5d4037", "#212121", "#c9a15a", "#8d4a2b", "#9e9e9e"];
   static SKIN = ["#f6d3b3", "#e8b48c", "#c98d62", "#8d5a3b", "#5f3c28"];
@@ -150,33 +205,63 @@ class Person {
 
   #target() {
     if (this.state != "path") return this.door.other.kerb;
-    const here = this.path.at(this.s + this.way * 24);
+    const here = this.path.at(this.s + this.way * Person.AHEAD);
     return here;
   }
 
   // the closest car that is coming towards the crossing: 0 none, 1 here
   #carComing(cars) {
     let most = 0;
+    this.sees = [];
     const { center } = this.door.crossing;
     for (const c of cars) {
       const d = distance(c, center);
       if (d > 330) continue;
       const coming = dot(subtract(center, c), new Point(-Math.sin(c.angle), -Math.cos(c.angle))) > 0;
-      if (d < 55 || (coming && Math.abs(c.speed) > 0.15)) most = Math.max(most, 1 - d / 330);
+      if (d > 38 && !(coming && Math.abs(c.speed) > 0.15)) continue;
+      most = Math.max(most, 1 - d / 330);
+      this.sees.push(c);
     }
     return most;
   }
 
-  update(cars) {
-    const goal = this.#target();
+  /* what is in the way, a few steps ahead: [on the left, on the right], 0 nothing .. 1 here */
+  #inTheWay(people, cars) {
+    const ahead = [0, 0];
+    this.blocks = null;
+    const cos = Math.cos(this.heading);
+    const sin = Math.sin(this.heading);
+    const feel = (o, r) => {
+      const dx = o.x - this.x;
+      const dy = o.y - this.y;
+      if (dx > 50 || dx < -50 || dy > 50 || dy < -50) return;
+      const far = dx * cos + dy * sin;
+      const aside = dy * cos - dx * sin; // to the right
+      if (far < -2 || far > Person.REACH || Math.abs(aside) > r + Person.ROOM) return;
+      const side = aside < 1.5 ? 0 : 1; // right in front counts as left, so two people both step to the right
+      const near = 1 - Math.max(0, far) / Person.REACH;
+      if (near > ahead[side]) ahead[side] = near;
+      if (!this.blocks || near > this.blocks.near) this.blocks = { x: o.x, y: o.y, near };
+    };
+    if (this.state == "path") for (const p of this.footpaths.near(this)) feel(p, p.r);
+    // people who come towards you or stand still, not those who walk along with you; and once you are
+    // crossing you just go on
+    if (this.state == "path") for (const p of people) if (p != this && (!p.walking || Math.cos(p.heading - this.heading) < 0.3)) feel(p, 5);
+    if (this.state != "path") for (const c of cars) if (Math.abs(c.speed) < 0.1) feel(c, 18);
+    return ahead;
+  }
+
+  update(cars, people = []) {
+    const goal = (this.goal = this.#target());
+    this.sees = [];
     const turn = Math.atan2(goal.y - this.y, goal.x - this.x) - this.heading;
     const bend = Math.atan2(Math.sin(turn), Math.cos(turn)) / Math.PI; // -1 left .. 1 right
     const kerb = this.state == "kerb" ? 1 : 0;
-    this.inputs = [Math.max(0, -bend), Math.max(0, bend), kerb, kerb ? this.#carComing(cars) : 0];
+    this.inputs = [Math.max(0, -bend), Math.max(0, bend), kerb, kerb ? this.#carComing(cars) : 0, ...this.#inTheWay(people, cars)];
     this.out = NeuralNetwork.feedForward(this.inputs, this.brain);
     const [left, right, walk] = this.out;
-    if (left) this.heading -= 0.09;
-    if (right) this.heading += 0.09;
+    if (left) this.heading -= Person.TURN;
+    if (right) this.heading += Person.TURN;
     this.walking = !!walk;
     if (walk) {
       this.x += Math.cos(this.heading) * this.pace;
@@ -189,9 +274,16 @@ class Person {
   #where(goal) {
     if (this.state == "path") {
       // move the target along as the person gets nearer to it
-      while (distance(this, this.path.at(this.s + this.way * 24)) < 20) {
+      while (distance(this, this.path.at(this.s + this.way * Person.AHEAD)) < 34) {
         const before = this.s;
         this.s += this.way * 2;
+        // nobody walks along the motorway: turn round
+        const next = this.path.at(this.s + this.way * Person.AHEAD);
+        if (this.footpaths.isMotorway(next)) {
+          this.way = -this.way;
+          this.s = before + this.way * 60;
+          break;
+        }
         this.#atDoor(before);
         if (this.state != "path") return;
       }
@@ -200,7 +292,7 @@ class Person {
     const { kerb, other } = this.door;
     const done = distance(this, kerb);
     if (this.state == "kerb" && done > 18) this.state = "walks";
-    if (this.state == "walks" && distance(this, other.kerb) < 12) {
+    if (this.state == "walks" && distance(this, other.kerb) < 16) {
       this.state = "path";
       this.path = other.path;
       this.s = other.s;
@@ -225,6 +317,37 @@ class Person {
       }
       return;
     }
+  }
+
+  // what it senses: where the path goes, and at the kerb the cars that are coming
+  drawSenses(ctx) {
+    if (!this.goal) return;
+    const line = (to, color) => {
+      ctx.strokeStyle = ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(this.x, this.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(to.x, to.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    ctx.save();
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = "round";
+    if (this.state == "kerb") {
+      // how far it looks
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+      ctx.setLineDash([8, 10]);
+      ctx.beginPath();
+      ctx.arc(this.door.crossing.center.x, this.door.crossing.center.y, 330, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    for (const car of this.sees) line(car, "#ff4d4d");
+    if (this.blocks) line(this.blocks, "#fff");
+    line(this.goal, "#ffe14d");
+    ctx.restore();
   }
 
   draw(ctx) {

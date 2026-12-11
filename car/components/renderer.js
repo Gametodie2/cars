@@ -13,13 +13,16 @@ class TownRenderer {
     this.daylight = daylight;
     const boxed = TownRenderer.#boxed;
     this.roads = world.envelopes.map((e) => boxed({ points: e.poly.points }, e.poly.points));
-    this.lanes = world.graph.segments.map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
+    const ordinary = TownRenderer.ordinaryRoads(world); // (the motorway is drawn on its own: motorway.js)
+    this.motorway = new MotorwayRenderer(world);
+    this.trucks = new TruckRenderer(world.depots || [], TownRenderer.#raised);
+    this.lanes = TownRenderer.#without(ordinary, world, world.oneWay).map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
     this.borders = world.roadBorders.map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
     this.markings = world.markings
       .filter((m) => !(m instanceof Start))
       .map((m) => boxed({ marking: m }, m.poly ? m.poly.points : [m.center]));
     this.items = [...world.buildings.map((b) => this.#house(b)), ...world.trees.map((t) => this.#tree(t))];
-    this.lamps = TownRenderer.lampPosts(world).filter((l) => !world.tunnels.some((t) => t.covers(l, 25)));
+    this.lamps = TownRenderer.lampsOf(world);
     this.tunnels = new TunnelRenderer(world.tunnels, TownRenderer.#raised);
     this.lightMap = document.createElement("canvas");
     this.carImage = new Image();
@@ -128,10 +131,28 @@ class TownRenderer {
   }
 
   // lamp posts along the pavement: { x, y, tip: where the light hangs, over the road }
-  static lampPosts(world) {
+  // these pieces of road, but not those in the lists (pairs of points of the graph)
+  static #without(segments, world, ...lists) {
+    const key = (a, b) => (a < b ? a + "," + b : b + "," + a);
+    const not = new Set(lists.flatMap((l) => l || []).map(([a, b]) => key(a, b)));
+    const index = new Map(world.graph.points.map((p, i) => [p, i]));
+    return segments.filter((s) => !not.has(key(index.get(s.p1), index.get(s.p2))));
+  }
+
+  static ordinaryRoads(world) {
+    return TownRenderer.#without(world.graph.segments, world, world.motorways, world.ramps, world.bridges);
+  }
+
+  static lampsOf(world) {
+    return TownRenderer.lampPosts(world, TownRenderer.ordinaryRoads(world)).filter(
+      (l) => !(world.depots || []).some((d) => distance(l, d.door) < 330) && !(world.tunnels || []).some((t) => t.covers(l, 25))
+    );
+  }
+
+  static lampPosts(world, along = world.graph.segments) {
     const posts = [];
     const { segments } = world.graph;
-    segments.forEach((s, i) => {
+    along.forEach((s, i) => {
       const len = s.length();
       if (len < 90) return;
       const d = s.directionVector();
@@ -140,10 +161,10 @@ class TownRenderer {
       for (let k = 0; k < count; k++) {
         const side = (k + i) % 2 ? 1 : -1;
         const on = add(s.p1, scale(d, (len * (k + 0.5)) / count));
-        const p = add(on, scale(n, side * 66));
+        const p = add(on, scale(n, side * 78));
         if (posts.some((q) => distance(p, q) < 190)) continue;
-        if (segments.some((o) => o.distanceToPoint(p) < 60)) continue;
-        posts.push({ x: p.x, y: p.y, tip: add(on, scale(n, side * 36)) });
+        if (segments.some((o) => o.distanceToPoint(p) < (along.includes(o) ? 74 : 110))) continue;
+        posts.push({ x: p.x, y: p.y, tip: add(on, scale(n, side * 40)) });
       }
     });
     return posts;
@@ -174,16 +195,24 @@ class TownRenderer {
 
     this.#drawGround(ctx);
     this.scenery.drawGround(ctx, view, near);
-    this.#drawRoads(ctx, seen);
     this.scenery.drawBridges(ctx, near);
+    this.trucks.drawYards(ctx, near);
+    this.#drawRoads(ctx, seen);
+    this.motorway.draw(ctx);
+    this.trucks.drawBays(ctx, near);
     this.tunnels.look(bestCar);
     this.tunnels.drawInside(ctx, near, (c) => this.#glow(c));
+    if (bestCar.truck) this.trucks.drawRoute(ctx, bestCar);
     for (const m of visible.markings) m.draw(ctx);
     this.#drawShadows(ctx, visible);
     this.tunnels.drawShadows(ctx, near, this.daylight.shadow);
     for (const p of visible.people) p.draw(ctx);
     this.#drawSenses(ctx, bestCar);
-    for (const c of visible.cars) this.#drawCar(ctx, c);
+    for (const c of visible.cars) if (!c.above) this.#drawCar(ctx, c);
+    this.motorway.drawBridges(ctx, near);
+    for (const c of visible.cars) if (c.above) this.#drawCar(ctx, c);
+    for (const c of visible.cars) if (c.truck) this.trucks.drawBusy(ctx, c);
+    this.trucks.drawDepots(ctx, near, eye);
     this.#drawLampPosts(ctx, visible.lamps, eye);
     this.tunnels.drawHills(ctx, near, eye);
     for (const i of items) {
@@ -317,12 +346,12 @@ class TownRenderer {
     ctx.fillStyle = color;
     ctx.beginPath(); // all in one path, so overlapping shadows don't get darker
     for (const i of items) TownRenderer.#trace(ctx, this.#shadowOf(i, shadow));
-    for (const c of cars) {
+    for (const c of cars.flatMap((c) => (c.trailer ? [c, c.trailer] : [c]))) {
       const sin = Math.sin(c.angle);
       const cos = Math.cos(c.angle);
       const pts = [];
       for (const up of [0, 22]) {
-        for (const [x, y] of [[-13, -24], [13, -24], [13, 24], [-13, 24]]) {
+        for (const [x, y] of c.truck instanceof Car ? [[-15, -36], [15, -36], [15, 36], [-15, 36]] : [[-13, -24], [13, -24], [13, 24], [-13, 24]]) {
           pts.push({ x: c.x + x * cos + y * sin + shadow.x * up, y: c.y - x * sin + y * cos + shadow.y * up });
         }
       }
@@ -344,6 +373,16 @@ class TownRenderer {
 
   // the rays, shifted along with a car that is drawn halfway between two steps
   #drawSenses(ctx, car) {
+    if (car instanceof Person) {
+      // a ring around the one you follow
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(car.x, car.y, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      car.drawSenses(ctx);
+      return;
+    }
     const from = car.sensor.rays[0] && car.sensor.rays[0][0];
     if (!from) return;
     ctx.save();
@@ -377,6 +416,7 @@ class TownRenderer {
   }
 
   #drawCar(ctx, car) {
+    if (car.truck) this.trucks.drawTruck(ctx, car);
     const picture = this.#carPicture(car.damaged ? null : car.color);
     if (!picture) return;
     const w = car.width / 2;
@@ -393,15 +433,23 @@ class TownRenderer {
     ctx.save();
     ctx.translate(car.x, car.y);
     ctx.rotate(-car.angle);
-    ctx.drawImage(picture, -w, -h, w * 2, h * 2);
+    if (!car.truck) ctx.drawImage(picture, -w, -h, w * 2, h * 2);
     for (const s of [-1, 1]) {
-      if (car.offGas > 5) lamp(s * (w - 7), h - 2, "255, 42, 42", 15);
+      if (car.offGas > 5 && !car.truck) lamp(s * (w - 7), h - 2, "255, 42, 42", 15);
       if (this.daylight.dark > 0.3 && !car.damaged) lamp(s * (w - 7), -h + 4, "255, 244, 214", 10);
     }
     if (car.signal && Car.blink()) {
       const x = car.signal == "left" ? -w + 4 : w - 4;
-      for (const y of [-h + 5, h - 5]) lamp(x, y, "255, 170, 0", 15);
+      for (const y of car.truck ? [-h + 5] : [-h + 5, h - 5]) lamp(x, y, "255, 170, 0", 15);
     }
+    ctx.restore();
+    if (!car.truck) return;
+    ctx.save();
+    ctx.translate(car.trailer.x, car.trailer.y);
+    ctx.rotate(-car.trailer.angle);
+    const [tw, th] = [Trailer.WIDTH / 2 - 5, Trailer.LENGTH / 2 - 2];
+    if (car.offGas > 5) for (const s of [-1, 1]) lamp(s * tw, th, "255, 42, 42", 15);
+    if (car.signal && Car.blink()) lamp(car.signal == "left" ? -tw : tw, th, "255, 170, 0", 15);
     ctx.restore();
   }
 

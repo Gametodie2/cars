@@ -67,7 +67,7 @@ class Car {
       this.fittness += this.speed;
       this.polygon = this.#createPolygon();
       this.damaged = this.#assessDamage(roadBorders, traffic);
-      if (!this.damaged && people.some((p) => p.state == "walks" && distance(p, this) < 60 && inPolygon(p, this.polygon))) {
+      if (!this.damaged && Math.abs(this.speed) > 0.3 && people.some((p) => p.state == "walks" && distance(p, this) < 60 && inPolygon(p, this.polygon))) {
         this.damaged = this.hitPerson = true;
       }
       // driving through red, or past a stop line without stopping, ends the run like hitting a wall
@@ -100,11 +100,12 @@ class Car {
   }
 
   #assessDamage(roadBorders, traffic) {
+    const r = Math.hypot(this.width, this.height) / 2 + 10;
     for (let i = 0; i < roadBorders.length; i++) {
       // a wall whose box is nowhere near the car can be skipped
       const [p, q] = roadBorders[i];
-      if (Math.min(p.x, q.x) > this.x + 40 || Math.max(p.x, q.x) < this.x - 40) continue;
-      if (Math.min(p.y, q.y) > this.y + 40 || Math.max(p.y, q.y) < this.y - 40) continue;
+      if (Math.min(p.x, q.x) > this.x + r || Math.max(p.x, q.x) < this.x - r) continue;
+      if (Math.min(p.y, q.y) > this.y + r || Math.max(p.y, q.y) < this.y - r) continue;
       if (polysIntersect(this.polygon, roadBorders[i])) {
         return true;
       }

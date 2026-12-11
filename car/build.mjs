@@ -43,7 +43,7 @@ function slimWorld(src) {
 }
 const read = (s) => {
   const txt = readFileSync(path.join(here, s), "utf8");
-  if (!s.endsWith(".world")) return txt;
+  if (!s.endsWith(".world") || s.endsWith("city.world")) return txt; // (that one is already small)
   const slim = slimWorld(txt);
   console.log(`world ${s}: ${(txt.length / 1048576).toFixed(2)}MB -> ${(slim.length / 1048576).toFixed(2)}MB`);
   return slim;

@@ -96,6 +96,7 @@ class Tunnel {
         }
         const key = [...road].sort((a, b) => a - b).join();
         // only where cars come
+        if (road.slice(1).some((b, i) => map.yards.has(RoadMap.key(road[i], b)))) continue;
         if (seen.has(key) || !road.slice(1).every((b, i) => (next.get(road[i]) || []).includes(b))) continue;
         seen.add(key);
         Tunnel.#along(world, road.map((i) => points[i]), found);
@@ -103,7 +104,9 @@ class Tunnel {
     }
     found.sort((a, b) => b.score - a.score);
     const chosen = [];
+    const busy = (p) => [...[...(world.motorways || []), ...(world.ramps || [])].flat().map((i) => points[i]), ...(world.depots || []).map((d) => d.door)].some((q) => distance(p, q) < 650);
     for (const { line } of found) {
+      if (busy(line[line.length >> 1])) continue;
       const tunnel = new Tunnel(line);
       if (chosen.some((t) => distance(t.middle, tunnel.middle) < 1300)) continue;
       chosen.push(tunnel);

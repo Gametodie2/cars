@@ -1,10 +1,10 @@
 /* The car's neural network in a small panel: what it senses on the left, what it does on the
    right. Bright lines carry a signal right now: amber pushes the next neuron on, blue holds it back. */
 class BrainPanel {
-  static INPUTS = ["Road ahead", "Road right", "Speed", "Red light", "Yellow light", "Green light", "Stop sign", "Car ahead", "Give way", "Limit 30", "Limit 50", "Limit 70", "Person"];
+  static INPUTS = ["Road ahead", "Road right", "Speed", "Red light", "Yellow light", "Green light", "Stop sign", "Car ahead", "Give way", "Limit 30", "Limit 50", "Limit 70", "Person", "Motorway", "Depot"];
   static OUTPUTS = ["Gas", "Left", "Right", "Brake"];
   static WIDTH = 330;
-  static HEIGHT = 226;
+  static HEIGHT = 244;
   static ON = "255, 196, 84";
   static OFF = "92, 160, 255";
 
@@ -29,7 +29,13 @@ class BrainPanel {
 
   // one line about what is going on
   static #sees(car) {
+    if (car instanceof Person) {
+      if (car.state == "walks") return "Crossing the road";
+      if (car.state != "kerb") return "Walking on the pavement";
+      return car.walking ? "Safe: starts to cross" : "Waiting for a car";
+    }
     const { eyes } = car;
+    if (car.truck && car.nav.delivery.busy) return (car.nav.delivery.trips[0].load ? "Loading" : "Unloading") + " at depot " + car.nav.delivery.trips[0].depot.name;
     const light = eyes.nearest("light");
     const stop = eyes.nearest("stop");
     if (car.damaged) return "Crashed";
@@ -38,6 +44,11 @@ class BrainPanel {
     if (stop) return eyes.stopped ? "Has stopped, may go on" : "Sees a stop sign";
     if (car.wait != null) return "Others go first";
     if (eyes.carHit) return "Car in front of it";
+    if (car.nav.pass && car.nav.pass.on) return "Overtaking";
+    if (car.truck && car.nav.delivery.trips[0]) {
+      const { depot, load } = car.nav.delivery.trips[0];
+      return `${load ? "Going to load" : "Delivering"} at depot ${depot.name}`;
+    }
     if (car.signal) return `Going ${car.signal}`;
     return light ? "Sees a green light" : "Open road";
   }
@@ -53,7 +64,14 @@ class BrainPanel {
     if (this.panel.classList.contains("closed")) return;
     const says = BrainPanel.#sees(car);
     if (this.says.textContent != says) this.says.textContent = says;
-    const { WIDTH: W, HEIGHT: H, ON, OFF, INPUTS, OUTPUTS } = BrainPanel;
+    const person = car instanceof Person;
+    const { WIDTH: W, HEIGHT: H, ON, OFF } = BrainPanel;
+    const { INPUTS, OUTPUTS } = person ? Person : BrainPanel;
+    if (this.owner != car) {
+      this.owner = car;
+      this.glow.clear();
+      this.button.firstElementChild.textContent = `The ${person ? "pedestrian" : car.truck ? "truck" : "car"}'s brain`;
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (this.canvas.width != W * dpr) {
       this.canvas.width = W * dpr;
@@ -64,8 +82,9 @@ class BrainPanel {
     ctx.clearRect(0, 0, W, H);
 
     const levels = car.brain.levels;
+    const start = person ? 108 : 88;
     const layers = [levels[0].inputs, ...levels.map((l) => l.outputs)].map((values, n, all) => {
-      const x = lerp(88, W - 62, n / (all.length - 1));
+      const x = lerp(start, W - 62, n / (all.length - 1));
       const few = n == all.length - 1;
       return values.map((v, i) => ({
         x,

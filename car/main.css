@@ -243,7 +243,7 @@ body:not(.old):not(.narrow) #dashboardCanvas {
 #brain canvas {
   display: block;
   width: 330px;
-  height: 226px;
+  height: 244px;
   margin: 8px 0 6px;
 }
 #brain p {
@@ -259,8 +259,35 @@ body:not(.old):not(.narrow) #dashboardCanvas {
 body.old #brain {
   display: none;
 }
+/* someone on foot has no speedometer */
+body.onFoot #dashboardCanvas {
+  display: none;
+}
+/* small screens: the brain is a sheet at the bottom, and the speedometer moves up, out of its way */
 body.narrow #brain {
-  left: 12px;
-  top: 150px;
-  bottom: auto;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: auto;
+  box-sizing: border-box;
+  padding: 8px 12px;
+}
+body.narrow #brain.closed {
+  right: auto;
+}
+body.narrow #brain:not(.closed) {
+  max-width: 400px;
+}
+body.narrow #brain canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 330 / 244;
+  max-height: 36vh;
+  object-fit: contain;
+  margin: 4px 0;
+}
+body.narrow:has(#brain:not(.closed)) #dashboardCanvas {
+  bottom: calc(min(36vh, (min(100vw - 20px, 400px) - 24px) * 244 / 330) + 78px);
+  transform: scale(0.62);
+  transform-origin: bottom right;
 }

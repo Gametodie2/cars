@@ -5,8 +5,10 @@
      - traffic lights: on every side of the junction
      - stop signs: a T-junction's side road stops for the through road; a crossroads is an all-way stop */
 class SpeedLimit {
-  constructor(center, directionVector, limit) {
+  constructor(center, directionVector, limit, road = null) {
     Object.assign(this, { center, directionVector, limit, type: "limit" });
+    // the pieces of road it is for: next to the motorway you can see signs of the exit, too
+    this.pieces = road && new Set(road.slice(1).map((p, i) => RoadMap.key(road[i], p)));
     const side = scale(perpendicular(directionVector), 16);
     this.board = [add(center, side), subtract(center, side)];
   }
@@ -27,7 +29,7 @@ class SpeedLimit {
     ctx.arc(0, 0, 13, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = "#111";
-    ctx.font = "800 15px system-ui, sans-serif";
+    ctx.font = `800 ${this.limit > 99 ? 13 : 15}px system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(this.limit, 0, 1);
@@ -40,11 +42,12 @@ function placeSigns(world, map) {
   const crossings = world.markings.filter((m) => m instanceof Crossing);
   const BACK = 85; // how far before the middle of the junction you stop
 
-  const junctions = [...map.arms.keys()].filter((j) => map.arms.get(j).length > 2);
+  const junctions = [...map.arms.keys()].filter((j) => map.arms.get(j).length > 2 && !map.free.has(j) && !map.merges.has(j));
   const lonely = (j) => junctions.every((k) => k == j || distance(map.points[k], map.points[j]) > 350);
 
   // the place to stop on the road from `arm` to junction `j`; null when you'd see it too late
   const stopPlace = (arm, j) => {
+    if (!map.drives(arm, j)) return null;
     const along = map.heading(arm, j);
     let back = BACK;
     for (const c of crossings) {
@@ -82,7 +85,8 @@ function placeSigns(world, map) {
   };
 
   // lights at a random half of the junctions that have room for them, signs at the others
-  const suited = junctions.filter((j) => map.arms.get(j).length == 3 && lonely(j) && map.arms.get(j).every((a) => stopPlace(a, j)));
+  const fast = (j) => map.arms.get(j).some((a) => !map.drives(a, j));
+  const suited = junctions.filter((j) => !fast(j) && map.arms.get(j).length == 3 && lonely(j) && map.arms.get(j).every((a) => stopPlace(a, j)));
   suited.sort(() => Math.random() - 0.5);
   const withLights = new Set(suited.slice(0, Math.ceil(suited.length * 0.6)));
 
@@ -115,11 +119,12 @@ function placeSigns(world, map) {
 
   // every road between two junctions gets a speed limit, with a sign on the right where you drive in
   const done = new Set();
-  for (const j of junctions) {
+  const ends = new Set([...junctions, ...map.free, ...map.merges]); // where one road stops and the next begins
+  for (const j of ends) {
     for (const first of map.arms.get(j)) {
       if (done.has(j + ">" + first)) continue;
       const road = [j, first];
-      while (map.arms.get(road.at(-1)).length == 2) {
+      while (!ends.has(road.at(-1)) && map.arms.get(road.at(-1)).length == 2) {
         const on = map.arms.get(road.at(-1)).find((p) => p != road.at(-2));
         if (on === undefined || road.includes(on)) break;
         road.push(on);
@@ -134,21 +139,24 @@ function placeSigns(world, map) {
       }
       if (length < 350) continue;
       const choices = length > 900 && turns < 0.6 ? [70, 70, 50, 30] : [50, 50, 30];
-      const limit = choices[Math.floor(Math.random() * choices.length)];
+      const key = RoadMap.key(road[0], road[1]);
+      const limit = map.motorway.has(key) ? 120 : map.ramps.has(key) ? 50 : map.yards.has(key) ? 30 : choices[Math.floor(Math.random() * choices.length)];
       for (const way of [road, back]) {
-        if (map.arms.get(way[0]).length < 3) continue; // a dead end
-        let left = 150; // this far after the junction
+        if (!ends.has(way[0]) || !map.drives(way[0], way[1])) continue; // a dead end, or no entry
+        if (limit == 120 && map.free.has(way[0]) && !map.motorwayEnds.includes(way[0])) continue; // you are on it already
+        let left = map.ramps.has(key) ? 100 : 150; // this far after the junction
         for (let i = 0; i < way.length - 1; i++) {
           const len = map.length(way[i], way[i + 1]);
           if (left < len) {
             const h = map.heading(way[i], way[i + 1]);
             const p = add(map.lane(way[i], way[i + 1], left), scale(new Point(-h.y, h.x), 50));
-            world.markings.push(new SpeedLimit(p, scale(h, -1), limit));
+            world.markings.push(new SpeedLimit(p, scale(h, -1), limit, way));
             break;
           }
           left -= len;
         }
       }
+      if (limit == 120 || map.ramps.has(key)) continue;
       // and on a long straight piece there may be a zebra crossing
       for (let i = 0; i < road.length - 1; i++) {
         const len = map.length(road[i], road[i + 1]);

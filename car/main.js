@@ -51,7 +51,7 @@ const miniMap = new MiniMap(miniMapCanvas, world.graph, 200, DPR());
 
 // lights and stop signs at random junctions, and a town full of cars that each pick their own way
 // (signs.js, navigator.js, traffic.js)
-const roadMap = new RoadMap(world.graph);
+const roadMap = new RoadMap(world.graph, world);
 world.tunnels = OLD ? [] : Tunnel.find(world, roadMap);
 placeSigns(world, roadMap);
 // no new zebra crossings where you would not see people coming
@@ -62,6 +62,7 @@ const COLORS = ["#e23b3b", "#f2c230", "#f5f5f5", "#1c1c1e", "#8e44ad", "#e67e22"
 const randomOf = (list) => list[Math.floor(Math.random() * list.length)];
 let bestCar = town.add("blue", carInfo); // the car you follow
 for (let i = 1; i < TRAFFIC; i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
+if (town.depots.length) for (let i = 0; i < (isNarrow() ? 4 : 8); i++) town.add(randomOf(COLORS), randomOf(town.carInfos), true); // trucks
 
 const dashboard = new Dashboard(dashboardCanvas, bestCar);
 window.addEventListener("resize", layout);
@@ -82,7 +83,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() == "n") daylight.toggle();
 });
 
-/* ---- click a car to ride along with it ---- */
+/* ---- click a car, a truck or a person to go along with them ---- */
 
 const glide = { x: 0, y: 0 }; // where the view still is, seen from the car you follow
 function follow(car) {
@@ -90,19 +91,32 @@ function follow(car) {
   glide.x += bestCar.x - car.x;
   glide.y += bestCar.y - car.y;
   if (Math.hypot(glide.x, glide.y) > 3000) glide.x = glide.y = 0; // from the other side of town: no tour
+  // closer by for people, and back again after that
+  const isPerson = car instanceof Person;
+  if (isPerson && !(bestCar instanceof Person)) [zoomBefore, zoomTo] = [viewport.zoom, 0.8];
+  if (!isPerson && bestCar instanceof Person) zoomTo = zoomBefore;
   bestCar = car;
+  document.body.classList.toggle("onFoot", isPerson);
 }
+let zoomTo = null;
+let zoomBefore = 1;
+carCanvas.addEventListener("wheel", () => (zoomTo = null), { passive: true });
 
 // the car at a place in the world, or null; `reach` is how far off you may click
 function carAt(place, reach) {
   let best = null;
   for (const car of town.cars) {
-    const away = distance(car, place);
+    const away = Math.min(distance(car, place), car.trailer ? distance(car.trailer, place) : Infinity);
     if (away < reach) [best, reach] = [car, away];
   }
   return best;
 }
-const pointedAt = (e) => carAt(viewport.getMouse(e), Math.max(34, 24 * viewport.zoom));
+function pointedAt(e) {
+  const place = viewport.getMouse(e);
+  const person = town.people.filter((p) => distance(p, place) < Math.max(14, 14 * viewport.zoom)).sort((a, b) => distance(a, place) - distance(b, place))[0];
+  const car = carAt(place, Math.max(34, 24 * viewport.zoom));
+  return person && (!car || distance(person, place) < distance(car, place)) ? person : car;
+}
 carCanvas.addEventListener("click", (e) => follow(pointedAt(e)));
 carCanvas.addEventListener("mousemove", (e) => {
   const car = pointedAt(e);
@@ -119,7 +133,7 @@ function step() {
     // crashed or hopelessly stuck: a moment to see what happened, then a new trip somewhere else
     if (car.downtime < 150 && car.still < 2400) continue;
     town.remove(car);
-    const fresh = town.add(car.color, car.info);
+    const fresh = town.add(car.color, car.info, car.truck);
     if (car == bestCar) bestCar = fresh || randomOf(town.cars);
   }
   world.people = town.people;
@@ -130,9 +144,10 @@ function step() {
 /* A 144 Hz screen draws more often than the town steps, so cars are drawn part of the way between
    their last two places. `t` is how far; returns a function that puts everything back. */
 const PLACE = ["x", "y", "angle", "heading"];
+const movers = () => [...town.cars, ...town.cars.filter((c) => c.trailer).map((c) => c.trailer), ...town.people];
 const placeOf = ({ x, y, angle, heading }) => ({ x, y, angle, heading });
 function between(t) {
-  const moved = [...town.cars, ...town.people].filter((o) => o.was);
+  const moved = movers().filter((o) => o.was);
   const now = moved.map(placeOf);
   for (const o of moved) {
     for (const k of PLACE) if (o[k] !== undefined) o[k] = lerp(o.was[k], o[k], t);
@@ -154,7 +169,7 @@ function animate(time) {
     drawFrame(time, seconds);
   } else {
     for (behind += seconds; behind >= STEP; behind -= STEP) {
-      for (const o of [...town.cars, ...town.people]) o.was = placeOf(o);
+      for (const o of movers()) o.was = placeOf(o);
       world.tickLights();
       step();
     }
@@ -169,6 +184,10 @@ function animate(time) {
 }
 
 function drawFrame(time, seconds) {
+  if (zoomTo != null) {
+    viewport.zoom += (zoomTo - viewport.zoom) * (1 - Math.exp(-seconds * 5));
+    if (Math.abs(zoomTo - viewport.zoom) < 0.01) [viewport.zoom, zoomTo] = [zoomTo, null];
+  }
   const left = Math.exp(-seconds * 6);
   glide.x *= left;
   glide.y *= left;
@@ -178,10 +197,12 @@ function drawFrame(time, seconds) {
   viewport.reset();
   if (OLD) world.draw(carCtx, viewPoint, false);
   else renderer.draw(carCtx, viewport, { cars: town.cars, people: town.people, bestCar, dpr: viewport.dpr });
-  miniMap.update(viewPoint, town.cars, bestCar.color);
+  miniMap.update(viewPoint, town.cars, bestCar.color, bestCar.truck ? bestCar.nav.path().map((i) => roadMap.points[i]) : null, town.depots);
   if (bigMap) bigMap.draw(town.cars, bestCar);
-  dashboard.car = bestCar;
-  dashboard.update(seconds);
+  if (!(bestCar instanceof Person)) {
+    dashboard.car = bestCar;
+    dashboard.update(seconds);
+  }
 
   if (brainPanel) brainPanel.draw(bestCar, seconds);
   if (networkCanvas.width) {

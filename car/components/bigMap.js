@@ -5,6 +5,7 @@ class BigMap {
     this.tunnels = world.tunnels;
     this.miniMap = miniMap; // has the shapes of the roads and the water
     this.points = world.graph.points;
+    this.depots = world.depots || [];
     this.dialog = document.getElementById("bigMap");
     this.canvas = this.dialog.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
@@ -173,10 +174,22 @@ class BigMap {
     }
 
     // where your car is going
-    const { route, at } = bestCar.nav;
+    for (const d of this.depots) {
+      ctx.fillStyle = "#f2c230";
+      ctx.strokeStyle = "#5b4700";
+      ctx.lineWidth = 1.5 * px;
+      const s = Math.max(90, 7 * px);
+      ctx.fillRect(d.door.x - s, d.door.y - s, s * 2, s * 2);
+      ctx.strokeRect(d.door.x - s, d.door.y - s, s * 2, s * 2);
+      ctx.fillStyle = "#222";
+      ctx.font = `700 ${12 * px}px system-ui, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillText(d.name, d.door.x, d.door.y - s - 5 * px);
+    }
+    const way = bestCar.nav ? bestCar.nav.path().slice(1) : [];
     const line = new Path2D();
     line.moveTo(bestCar.x, bestCar.y);
-    for (const i of route.slice(at + 1)) line.lineTo(this.points[i].x, this.points[i].y);
+    for (const i of way) line.lineTo(this.points[i].x, this.points[i].y);
     ctx.strokeStyle = "rgba(38, 110, 255, 0.75)";
     ctx.lineWidth = Math.max(26, 3.5 * px);
     ctx.stroke(line);
@@ -195,7 +208,7 @@ class BigMap {
   #car(ctx, car, size, px) {
     ctx.save();
     ctx.translate(car.x, car.y);
-    ctx.rotate(-car.angle);
+    ctx.rotate(car.angle === undefined ? car.heading + Math.PI / 2 : -car.angle);
     ctx.fillStyle = car.color;
     ctx.strokeStyle = car.color == "#f5f5f5" ? "#333" : "#fff";
     ctx.lineWidth = 1.5 * px;

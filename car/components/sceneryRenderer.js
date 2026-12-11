@@ -166,23 +166,19 @@ class SceneryRenderer {
     ctx.restore();
   }
 
-  // on top of the roads: a stone wall along both sides of a bridge
+  // the shadow of a road on the river, drawn before the road itself
   drawBridges(ctx, near) {
-    ctx.lineCap = "round";
+    ctx.lineCap = "butt";
+    ctx.strokeStyle = "rgba(10, 24, 44, 0.3)";
+    ctx.lineWidth = 136;
     for (const b of this.scenery.bridges) {
-      if (!near(b, 200)) continue;
-      for (const s of [-1, 1]) {
-        const mid = add(b, scale(perpendicular(b.dir), s * 79));
-        const ends = [add(mid, scale(b.dir, b.half)), subtract(mid, scale(b.dir, b.half))];
-        for (const [width, color] of [[13, "#5f5b54"], [9, "#b5ada0"], [4, "#cfc8bb"]]) {
-          ctx.strokeStyle = color;
-          ctx.lineWidth = width;
-          ctx.beginPath();
-          ctx.moveTo(ends[0].x, ends[0].y);
-          ctx.lineTo(ends[1].x, ends[1].y);
-          ctx.stroke();
-        }
-      }
+      if (!near(b, 250)) continue;
+      const mid = add(b, new Point(12, 14));
+      const along = scale(b.dir, b.half - 16);
+      ctx.beginPath();
+      ctx.moveTo(mid.x - along.x, mid.y - along.y);
+      ctx.lineTo(mid.x + along.x, mid.y + along.y);
+      ctx.stroke();
     }
   }
 
