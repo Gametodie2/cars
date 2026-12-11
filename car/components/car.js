@@ -74,12 +74,13 @@ class Car {
       }
     }
     if (this.sensor) {
-      this.sensor.update(roadBorders, traffic);
+      this.sensor.update(roadBorders, []); // these two only feel the road sides
       const offsets = this.sensor.readings
         .map((s) => (s == null ? 0 : 1 - s.offset))
         .concat([this.speed / this.maxSpeed]);
       // what its eyes see of lights and stop signs (components/signSensor.js)
       this.eyes.look(roadBorders, signs);
+      this.eyes.lookForCars(traffic);
       if (this.brain.levels[0].inputs.length > offsets.length) offsets.push(...this.eyes.inputs());
       const outputs = NeuralNetwork.feedForward(offsets, this.brain);
 
@@ -105,7 +106,8 @@ class Car {
       }
     }
     for (let i = 0; i < traffic.length; i++) {
-      if (polysIntersect(this.polygon, traffic[i].polygon)) {
+      if (traffic[i].polygon && polysIntersect(this.polygon, traffic[i].polygon)) {
+        this.hitCar = true;
         return true;
       }
     }
@@ -201,7 +203,7 @@ class Car {
       this.height
     );
     ctx.restore();
-    if (drawSensor) this.#drawLamps(ctx);
+    this.#drawLamps(ctx);
   }
 
   // indicators at the corners, and brake lights while it slows down or stands still

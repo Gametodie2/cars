@@ -34,6 +34,32 @@ class SignSensor {
     this.unseen = 0; // frames since it last saw a stop line
   }
 
+  static CAR_SPREAD = 0.8; // it watches for other cars a bit wider than for signs...
+  static CAR_SIDE = 170; // ...but not as far to the sides
+
+  /* the nearest car in front of it: a fan of rays again. Oncoming and crossing cars don't count: they have their own
+     lane, and junctions decide who goes first */
+  lookForCars(cars) {
+    const { car } = this;
+    this.carHit = null;
+    const inFront = cars.filter((c) => c.polygon && Math.cos(c.angle - car.angle) > 0.4);
+    if (!inFront.length) return;
+    for (let i = 0; i < 11; i++) {
+      const turn = lerp(SignSensor.CAR_SPREAD / 2, -SignSensor.CAR_SPREAD / 2, i / 10);
+      const reach = Math.abs(turn) < 0.1 ? SIGHT : SignSensor.CAR_SIDE;
+      const a = car.angle + turn;
+      const from = { x: car.x, y: car.y };
+      const to = { x: car.x - Math.sin(a) * reach, y: car.y - Math.cos(a) * reach };
+      for (const c of inFront) {
+        c.polygon.forEach((p, k) => {
+          const t = getIntersection(from, to, p, c.polygon[(k + 1) % 4]);
+          const away = t && t.offset * reach;
+          if (t && (!this.carHit || away < this.carHit.away)) this.carHit = { x: t.x, y: t.y, away };
+        });
+      }
+    }
+  }
+
   look(roadBorders, signs) {
     const { car } = this;
     const heading = { x: -Math.sin(car.angle), y: -Math.cos(car.angle) };
@@ -87,6 +113,7 @@ class SignSensor {
   /* what the neural network gets: one sensor per colour of light and one for the stop line.
      Each is 0 when it sees nothing, rising to 1 as the thing it sees gets close. */
   inputs() {
+    const { car } = this;
     const light = this.nearest("light");
     const stop = this.nearest("stop");
     this.lightColor = light ? light.color : null; // for the dashboard
@@ -94,6 +121,8 @@ class SignSensor {
     return [
       ...["red", "yellow", "green"].map((c) => (light && light.color == c ? close(light) : 0)),
       stop && !this.stopped ? close(stop) : 0, // goes quiet once it has stopped for this line
+      this.carHit ? close(this.carHit) : 0, // a car in front of it
+      car.wait == null ? 0 : close({ away: Math.max(0, car.wait) }), // someone else has the junction: how close its waiting line is
     ];
   }
 
@@ -120,20 +149,37 @@ class SignSensor {
       ctx.arc(...end, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (this.carHit) {
+      ctx.strokeStyle = ctx.fillStyle = "#fff";
+      ctx.globalAlpha = 0.6;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(this.car.x, this.car.y);
+      ctx.lineTo(this.carHit.x, this.carHit.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(this.carHit.x, this.carHit.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 }
 
 /* The referee, not the car: did it break the rules? Only used to end a run, the network never sees it. */
 function brokeRule(car, signs) {
+  let onLine = null;
   const hx = -Math.sin(car.angle);
   const hy = -Math.cos(car.angle);
   for (const s of signs) {
     if (Math.abs(s.line[0].x - car.x) > 120 || Math.abs(s.line[0].y - car.y) > 120) continue;
     if (s.front.x * hx + s.front.y * hy < 0.7) continue;
+    if (!polysIntersect(car.polygon, s.line)) continue;
+    onLine = s;
+    if (s == car.onLine) continue; // it was already crossing: a light may turn red behind its nose
     if (s.kind == "light" && s.marking.state != "red") continue;
     if (s.kind == "stop" && car.eyes.stopped) continue;
-    if (polysIntersect(car.polygon, s.line)) return s.kind;
+    return s.kind;
   }
+  car.onLine = onLine;
   return null;
 }

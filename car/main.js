@@ -37,77 +37,31 @@ const networkCtx = networkCanvas.getContext("2d");
 viewport = new Viewport(carCanvas, world.zoom, world.offset);
 const miniMap = new MiniMap(miniMapCanvas, world.graph, 200);
 
-// every car has the same trained brain, so one is enough
-const N = 1;
-// a random route through town, and lights and stop signs in random places (navigator.js, signs.js)
+// lights and stop signs at random junctions, and a town full of cars that each pick their own way
+// (signs.js, navigator.js, traffic.js)
 const roadMap = new RoadMap(world.graph);
 placeSigns(world, roadMap);
-let satNav = new Navigator(roadMap, world.roadWidth);
-const cars = generateCars(N);
-let bestCar = cars[0];
-// a brain saved in this browser is only reused if it has the same shape as the current one
-// (an older save without the traffic-light inputs would otherwise replace the trained brain)
-const saved = JSON.parse(localStorage.getItem("bestBrain") || "null");
-const sameShape = (a, b) =>
-  a && a.levels.length == b.levels.length &&
-  a.levels.every((l, i) => l.inputs.length == b.levels[i].inputs.length && l.outputs.length == b.levels[i].outputs.length);
-if (saved && sameShape(saved, carInfo.brain)) {
-  for (let i = 0; i < cars.length; i++) {
-    cars[i].brain = JSON.parse(localStorage.getItem("bestBrain"));
-    if (i != 0) {
-      NeuralNetwork.mutate(cars[i].brain, 0.1);
-    }
-  }
-}
+const town = new Town(world, roadMap, signsOf(world), [carInfo, { ...carInfo, brain: secondBrain }]);
+const TRAFFIC = isNarrow() ? 16 : 24;
+const COLORS = ["#e23b3b", "#f2c230", "#f5f5f5", "#1c1c1e", "#8e44ad", "#e67e22", "#16a085", "#7f8c8d"];
+const randomOf = (list) => list[Math.floor(Math.random() * list.length)];
+let bestCar = town.add("blue", carInfo); // the car you follow
+for (let i = 1; i < TRAFFIC; i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
 
-const traffic = [];
-const roadBorders = world.roadBorders.map((s) => [s.p1, s.p2]);
-
-// what there is to see for the car's eyes (components/signSensor.js)
-const signs = signsOf(world);
 const dashboard = new Dashboard(dashboardCanvas, bestCar);
 window.addEventListener("resize", layout);
 animate();
 
-function save() {
-  localStorage.setItem("bestBrain", JSON.stringify(bestCar.brain));
-}
-
-function discard() {
-  localStorage.removeItem("bestBrain");
-}
-
-function generateCars(N) {
-  const startPoint = satNav.start;
-  const startAngle = satNav.start.angle;
-
-  const cars = [];
-  for (let i = 1; i <= N; i++) {
-    const car = new Car(startPoint.x, startPoint.y, 30, 50, "AI", startAngle);
-    car.load(carInfo);
-    cars.push(car);
-  }
-  return cars;
-}
-
 function animate(time) {
-  for (let i = 0; i < traffic.length; i++) {
-    traffic[i].update(roadBorders, []);
+  town.update();
+  for (const car of [...town.cars]) {
+    // crashed or hopelessly stuck: a moment to see what happened, then a new trip somewhere else
+    if (car.downtime < 150 && car.still < 2400) continue;
+    town.remove(car);
+    const fresh = town.add(car.color, car.info);
+    if (car == bestCar) bestCar = fresh || randomOf(town.cars);
   }
-  for (let i = 0; i < cars.length; i++) {
-    cars[i].update(satNav.update(cars[i]), traffic, signs);
-  }
-  // crashed? a moment to see what happened, then a new trip from another place
-  if (cars[0].damaged && (cars[0].downtime = (cars[0].downtime || 0) + 1) > 150) {
-    satNav = new Navigator(roadMap, world.roadWidth);
-    cars.splice(0, cars.length, ...generateCars(N));
-  }
-  cars[0].signal = satNav.signal(cars[0]);
-  bestCar = cars.find(
-    (c) => c.fittness == Math.max(...cars.map((c) => c.fittness))
-  );
-
-  world.cars = cars;
+  world.cars = town.cars;
   world.bestCar = bestCar;
 
   viewport.offset.x = -bestCar.x;
@@ -116,13 +70,9 @@ function animate(time) {
   viewport.reset();
   const viewPoint = scale(viewport.getOffset(), -1);
   world.draw(carCtx, viewPoint, false);
-  miniMap.update(viewPoint);
+  miniMap.update(viewPoint, town.cars);
   dashboard.car = bestCar;
   dashboard.update();
-
-  for (let i = 0; i < traffic.length; i++) {
-    traffic[i].draw(carCtx);
-  }
 
   if (networkCanvas.width) {
     networkCtx.lineDashOffset = -time / 50;

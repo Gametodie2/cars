@@ -34,9 +34,9 @@ function placeSigns(world, map) {
     // and straight for long enough before that, to see it in time to stop
     const here = map.heading(a, b);
     let room = map.length(a, b) - left;
-    while (room < 130) {
+    while (room < 230) {
       const before = map.arms.get(a).filter((c) => c != b);
-      if (before.length != 1 || dot(map.heading(before[0], a), here) < 0.9) return null;
+      if (before.length != 1 || dot(map.heading(before[0], a), here) < 0.94) return null;
       [a, b] = [before[0], a];
       room += map.length(a, b);
     }

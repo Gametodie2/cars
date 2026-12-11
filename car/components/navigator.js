@@ -10,7 +10,7 @@ class RoadMap {
       .map((s) => [id(s.p1), id(s.p2)].sort((x, y) => x - y))
       .filter((e) => e[0] != e[1] && !seen.has(e.join()) && seen.add(e.join()));
     this.arms = RoadMap.#links(edges); // every road, dead ends too: what is at each point
-    // one spot where two roads overlap without being connected: closed
+    // two roads that overlap without being connected, and a corner too tight for two cars: closed
     edges = edges.filter((e) => !e.some((i) => CLOSED.some((c) => distance(c, this.points[i]) < 20)));
     for (let before = -1; before != edges.length; ) {
       before = edges.length;
@@ -55,7 +55,7 @@ class RoadMap {
   }
 }
 const LANE_OFFSET = 25;
-const CLOSED = [{ x: 1355, y: 6352 }, { x: 1340, y: 6133 }];
+const CLOSED = [{ x: 1355, y: 6352 }, { x: 1340, y: 6133 }, { x: 1713, y: 5200 }];
 
 class Navigator {
   static AHEAD = 1000; // how far ahead (px) the route is planned: further than the rays and signs reach
@@ -120,6 +120,28 @@ class Navigator {
     }
     const polys = [...pieces.values()].map((s) => new Envelope(new Segment(new Point(s.p1.x, s.p1.y), new Point(s.p2.x, s.p2.y)), this.roadWidth, 10).poly);
     this.borders = Polygon.union(polys).map((s) => [s.p1, s.p2]);
+  }
+
+  // the junctions around on its route, with how far along the road they are (negative: behind)
+  ahead(car) {
+    const { map, route } = this;
+    const out = [];
+    const isJunction = (i) => map.arms.get(i).length > 2;
+    const a = route[this.at];
+    const b = route[this.at + 1];
+    let along = dot(subtract(car, map.points[a]), map.heading(a, b));
+    let d = -along;
+    for (let i = this.at; i >= 0 && d > -300; i--) {
+      if (isJunction(route[i])) out.push({ j: route[i], from: route[i - 1], away: d });
+      if (i > 0) d -= map.length(route[i - 1], route[i]);
+    }
+    out.reverse();
+    d = map.length(a, b) - along;
+    for (let i = this.at + 1; i < route.length && d < 400; i++) {
+      if (isJunction(route[i]) && !out.some((o) => o.j == route[i])) out.push({ j: route[i], from: route[i - 1], away: d });
+      if (i < route.length - 1) d += map.length(route[i], route[i + 1]);
+    }
+    return out;
   }
 
   /* which way to indicate: "left", "right" or null. On from 300 px before a junction until the

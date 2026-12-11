@@ -250,7 +250,7 @@ class World {
         controlCenter.lights.push(light);
       }
     }
-    const greenDuration = 2,
+    const greenDuration = 3,
       yellowDuration = 2;
     for (const center of controlCenters) {
       center.ticks = center.lights.length * (greenDuration + yellowDuration);
@@ -294,11 +294,9 @@ class World {
       seg.draw(ctx, { color: "white", width: 4 });
     }
 
-    ctx.globalAlpha = 0.2;
     for (const car of this.cars) {
-      car.draw(ctx);
+      if (car != this.bestCar && distance(car, viewPoint) < renderRadius) car.draw(ctx);
     }
-    ctx.globalAlpha = 1;
     if (this.bestCar) {
       this.bestCar.draw(ctx, true);
     }

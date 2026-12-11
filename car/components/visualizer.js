@@ -47,7 +47,8 @@
       }
     }
 
-    const nodeRadius = 18;
+    // smaller when there are many, so they don't cover each other
+    const nodeRadius = Math.min(18, (width / Math.max(inputs.length, outputs.length)) * 0.5);
     for (let i = 0; i < inputs.length; i++) {
       const x = Visualizer.#getNodeX(inputs, i, left, right);
       ctx.beginPath();
@@ -85,7 +86,7 @@
         ctx.textBaseline = "middle";
         ctx.fillStyle = "black";
         ctx.strokeStyle = "white";
-        ctx.font = nodeRadius * 1.5 + "px Arial";
+        ctx.font = "27px Arial";
         ctx.fillText(outputLabels[i], x, top + nodeRadius * 0.1);
         ctx.lineWidth = 0.5;
         ctx.strokeText(outputLabels[i], x, top + nodeRadius * 0.1);
