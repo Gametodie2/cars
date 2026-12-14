@@ -140,6 +140,7 @@ class CityGen {
     this.#crossings();
     const w = this.world;
     w.seed = this.seed;
+    w.look = { ...this.look, ring: !this.arc };
     w.zoom = 2;
     w.offset = { x: -this.middle.x, y: -this.middle.y };
     w.generatedIn = Math.round(performance.now() - began);
@@ -149,10 +150,15 @@ class CityGen {
   /* ---- 1. the grid ---- */
 
   #grid() {
-    const C = this.int(6, 8);
-    const ROWS = this.int(5, 6);
-    const SX = this.R(1080, 1260);
-    const SY = this.R(1020, 1200);
+    /* every town its own: a village or a city, square, round, an L, a cross or cut off on one side,
+       neat or crooked */
+    const kind = ["village", "town", "town", "city"][this.int(0, 3)];
+    const C = kind == "village" ? this.int(4, 5) : kind == "city" ? this.int(8, 9) : this.int(5, 7);
+    const ROWS = kind == "village" ? 4 : kind == "city" ? this.int(6, 7) : this.int(4, 6);
+    const SX = this.R(1060, 1300);
+    const SY = this.R(1000, 1240);
+    const crooked = this.R(0.5, 1.7); // how much the streets wander
+    this.look = { kind, shape: null, crooked };
     const O = { x: CityGen.MARGIN + 2600, y: CityGen.MARGIN + 2600 }; // everything on the map is positive
     const ci = Math.floor((C - 1) / 2) + (C % 2 == 0 && this.rand() < 0.5 ? 1 : 0);
     const cj = Math.floor((ROWS - 1) / 2) + (ROWS % 2 == 0 && this.rand() < 0.5 ? 1 : 0);
@@ -162,8 +168,21 @@ class CityGen {
     for (let j = 0; j < ROWS; j++) {
       for (let i = 0; i < C; i++) {
         const edge = i == 0 || j == 0 || i == C - 1 || j == ROWS - 1;
-        const shake = downtown(i, j) ? 0.02 : edge ? 0.06 : 0.13;
+        const shake = downtown(i, j) ? 0.02 : (edge ? 0.06 : 0.13) * crooked;
         nodes.push({ i, j, x: O.x + i * SX + this.R(-shake, shake) * SX, y: O.y + j * SY + this.R(-shake, shake) * SY, id: nodes.length, edge });
+      }
+    }
+    // a slow wave through the whole town, nothing in the middle: some towns lie along a curve
+    const waves = Array.from({ length: 2 }, () => ({ k: this.R(0.6, 1.4) / Math.max(SX, SY), a: this.R(0, 6.3), b: this.R(0, 6.3), dir: this.R(0, 6.3) }));
+    const amp = this.R(0, 0.22) * crooked;
+    const mid0 = nodes[cj * C + ci];
+    for (const n of nodes) {
+      const g = Math.max(Math.abs(n.i - ci), Math.abs(n.j - cj));
+      const fade = Math.max(0, Math.min(1, (g - 1) / 2)); // the centre stays as it is
+      for (const w of waves) {
+        const u = Math.sin((n.x - mid0.x) * w.k + w.a) * Math.cos((n.y - mid0.y) * w.k + w.b);
+        n.x += Math.cos(w.dir) * u * amp * SX * fade;
+        n.y += Math.sin(w.dir) * u * amp * SY * fade;
       }
     }
     const node = (i, j) => (i >= 0 && j >= 0 && i < C && j < ROWS ? nodes[j * C + i] : null);
@@ -186,8 +205,10 @@ class CityGen {
       if (e) Object.assign(e, { kind: "wide", keep: true, straight: true });
     }
     const block = (i, j) => [node(i, j), node(i + 1, j), node(i + 1, j + 1), node(i, j + 1)];
-    this.parkBlock = block(ci, cj);
-    this.plazaBlock = block(ci - 1, cj - 1);
+    // the park in one of the four blocks round the middle, the square across from it
+    const [pi, pj] = [this.int(-1, 0), this.int(-1, 0)];
+    this.parkBlock = block(ci + pi, cj + pj);
+    this.plazaBlock = block(ci - 1 - pi, cj - 1 - pj);
     for (const b of [this.parkBlock, this.plazaBlock]) {
       b.forEach((p, k) => {
         const e = find(p, b[(k + 1) % 4]);
@@ -196,13 +217,44 @@ class CityGen {
     }
     // a corner of town that was never built
     const corners = [[0, 0], [C - 1, 0], [C - 1, ROWS - 1], [0, ROWS - 1]];
+    const shapes = ["square", "round", "L", "cross", "cut", "ragged"];
+    const shape = shapes[this.int(0, shapes.length - 1)];
+    this.look.shape = shape;
     const gone = new Set();
-    if (this.rand() < 0.75) {
-      const [i, j] = corners[this.int(0, 3)];
-      gone.add(node(i, j));
-      // and sometimes the one next to it too
-      if (this.rand() < 0.5) gone.add(this.rand() < 0.5 ? node(i == 0 ? 1 : i - 1, j) : node(i, j == 0 ? 1 : j - 1));
+    const [qi, qj] = corners[this.int(0, 3)];
+    const fromCorner = (n) => Math.max(Math.abs(n.i - qi), Math.abs(n.j - qj)); // in steps
+    const slope = this.rand() < 0.5;
+    for (const n of nodes) {
+      if (downtown(n.i, n.j)) continue;
+      const u = (n.i - (C - 1) / 2) / ((C - 1) / 2);
+      const v = (n.j - (ROWS - 1) / 2) / ((ROWS - 1) / 2);
+      const out =
+        shape == "round" ? u * u + v * v > 1.25 :
+        shape == "L" ? Math.abs(n.i - qi) < Math.floor(C / 2) - 1 + (C > 6 ? 1 : 0) && Math.abs(n.j - qj) < Math.floor(ROWS / 2) - 1 + (ROWS > 5 ? 1 : 0) && fromCorner(n) < 3 :
+        shape == "cross" ? (Math.abs(u) > 0.6 && Math.abs(v) > 0.6) :
+        shape == "cut" ? (slope ? (n.i - qi) * (qi ? -1 : 1) + (n.j - qj) * (qj ? -1 : 1) < Math.min(C, ROWS) / 2 - 0.5 : false) :
+        shape == "ragged" ? n.edge && this.rand() < 0.35 :
+        false;
+      if (out) gone.add(n);
     }
+    if (shape == "square" && this.rand() < 0.75) {
+      gone.add(node(qi, qj));
+      if (this.rand() < 0.5) gone.add(this.rand() < 0.5 ? node(qi == 0 ? 1 : qi - 1, qj) : node(qi, qj == 0 ? 1 : qj - 1));
+    }
+    // nothing left hanging: a junction with only one street goes too
+    for (let again = true; again; ) {
+      again = false;
+      const left = edges.filter((e) => !gone.has(e.a) && !gone.has(e.b));
+      for (const n of nodes) {
+        if (gone.has(n) || downtown(n.i, n.j)) continue;
+        if (left.filter((e) => e.a == n || e.b == n).length < 2) gone.add(n), (again = true);
+      }
+    }
+    // the edge of town is where a neighbour is missing
+    const edgeOf = () => {
+      for (const n of nodes) n.edge = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([di, dj]) => !node(n.i + di, n.j + dj) || gone.has(node(n.i + di, n.j + dj)));
+    };
+    edgeOf();
     let alive = edges.filter((e) => !gone.has(e.a) && !gone.has(e.b));
     // some streets were never built: bigger blocks. Never so that a junction ends up a dead end
     const degree = (n, list) => list.filter((e) => e.a == n || e.b == n).length;
@@ -220,8 +272,15 @@ class CityGen {
       }
       return seen.size == live.size;
     };
+    if (!connected(alive)) {
+      // the shape cut the town in two: then a plain one
+      gone.clear();
+      this.look.shape = "square";
+      edgeOf();
+      alive = [...edges];
+    }
     const order = alive.filter((e) => !e.keep).sort(() => this.rand() - 0.5);
-    let remove = Math.round(alive.length * this.R(0.1, 0.18));
+    let remove = Math.round(alive.length * this.R(0.06, 0.22));
     for (const e of order) {
       if (!remove) break;
       const rest = alive.filter((o) => o != e);
@@ -243,7 +302,7 @@ class CityGen {
     const candidates = this.nodes.filter((n) => !downtown(n.i, n.j) && arms(n).length >= 3 && arms(n).every((e) => e.kind == "road"));
     candidates.sort(() => this.rand() - 0.5);
     this.roundabouts = [];
-    const want = this.int(2, 4);
+    const want = this.int(kind == "village" ? 0 : 1, kind == "city" ? 5 : 3);
     for (const n of candidates) {
       if (this.roundabouts.length >= want) break;
       if (this.roundabouts.some((r) => Math.abs(r.i - n.i) + Math.abs(r.j - n.j) < 2)) continue;
@@ -338,11 +397,13 @@ class CityGen {
     // a rounded rectangle, a little wobbly: clockwise on screen, so the town is on the right
     const knots = [];
     const N = 16;
+    this.square ??= this.R(0.35, 0.75); // from almost a rectangle to almost an oval
+    this.wobble ??= this.R(0.5, 2.5);
     for (let k = 0; k < N; k++) {
       const a = (k / N) * Math.PI * 2;
       const [cx, cy] = [Math.cos(a), Math.sin(a)];
-      const f = (v) => Math.sign(v) * Math.abs(v) ** 0.5;
-      const wob = 1 + this.R(-0.03, 0.04);
+      const f = (v) => Math.sign(v) * Math.abs(v) ** this.square;
+      const wob = 1 + this.R(-0.03, 0.04) * this.wobble;
       knots.push(new Point(c.x + rx * f(cx) * wob, c.y + ry * f(cy) * wob));
     }
     const line = [];
@@ -405,6 +466,22 @@ class CityGen {
     // they must not be close to each other along the motorway
     this.interchanges = this.interchanges.filter((x, i, all) => all.slice(0, i).every((y) => Math.min(Math.abs(x.s - y.s), total - Math.abs(x.s - y.s)) > 3000));
     this.total = total;
+    /* not every town has a motorway all the way round: most have one along a part of it, that
+       ends in an ordinary road into town at both ends (cars turn there, like anywhere in town) */
+    this.arc = null;
+    if (this.rand() < 0.85) {
+      // along one side of town, or round a corner: try a few places until one has a way in
+      for (let tries = 0; tries < 12 && !this.arc; tries++) {
+        const len = total * this.R(0.2, 0.42);
+        const s0 = this.R(0, total);
+        const along = (x) => (((x - s0) % total) + total) % total; // how far past the start
+        const inside = this.interchanges.filter((x) => along(x.s) > 1400 && along(x.s) < len - 1400);
+        if (inside.length) {
+          this.interchanges = inside;
+          this.arc = { s0, len, along };
+        }
+      }
+    }
   }
 
   /* ---- 4. everything into the world's graph ---- */
@@ -482,7 +559,13 @@ class CityGen {
     const exits = this.interchanges.flatMap(({ s }) => [s - IN, s + IN].map((x) => ((x % total) + total) % total));
     const stops = [];
     for (let s = 0; s < total - 75; s += 150) if (exits.every((e) => Math.abs(e - s) > 80 && Math.abs(e - s) < total - 80)) stops.push(s);
-    const cuts = [...stops, ...exits].sort((a, b) => a - b);
+    const arc = this.arc;
+    const TAPER = 360; // where the two carriageways come together at an end
+    // round the whole town, or only along the arc, in the order you drive it
+    let cuts = [...stops, ...exits];
+    if (arc) cuts = cuts.filter((s) => arc.along(s) > TAPER && arc.along(s) < arc.len - TAPER).sort((a, b) => arc.along(a) - arc.along(b));
+    else cuts.sort((a, b) => a - b);
+    const ends = arc ? [point(spot(arc.s0, 0)), point(spot(arc.s0 + arc.len, 0))] : [];
     const carriageway = (side) => {
       const found = new Map();
       const pts = cuts.map((s) => {
@@ -490,7 +573,7 @@ class CityGen {
         if (exits.includes(s)) found.set(Math.round(s), p);
         return p;
       });
-      const all = [...pts, pts[0]];
+      const all = arc ? [ends[0], ...pts, ends[1]] : [...pts, pts[0]];
       road(side > 0 ? all : all.reverse(), "motorway", true);
       return (s) => found.get(Math.round(((s % total) + total) % total));
     };
@@ -520,6 +603,35 @@ class CityGen {
       road([K2, ...far(down), outer(s - IN)], "ramp", true);
       x.connector = [from, K1];
     }
+    // at each end of the arc: an ordinary road to the nearest corner of town that has room, and
+    // that gets there without crossing another road
+    this.motorwayEndPoints = ends;
+    const taken = new Set([...this.interchanges.map((x) => x.n), ...this.roundabouts]);
+    ends.forEach((e, k) => {
+      // straight on from the motorway first, then round in a smooth bend to the town
+      const s = k ? arc.s0 + arc.len : arc.s0;
+      const h = normalize(subtract(spot(s, 0), spot(s + (k ? -60 : 60), 0)));
+      const curve = (n) => {
+        const len = distance(e, n);
+        const c = add(e, scale(h, Math.min(900, len * 0.55)));
+        const steps = Math.max(6, Math.round(len / 110));
+        return Array.from({ length: steps + 1 }, (_, t) => lerp2D(lerp2D(e, c, t / steps), lerp2D(c, n, t / steps), t / steps));
+      };
+      const near = this.nodes
+        .filter((n) => n.edge && !taken.has(n) && this.arms.get(n).length < 4)
+        .map((n) => ({ n, cost: distance(n, e) - dot(subtract(n, e), h) * 0.6 })) // ahead is better
+        .sort((a, b) => a.cost - b.cost)
+        .map((o) => o.n);
+      const clear = (n) => {
+        const to = point(n);
+        const pts = curve(n);
+        return pts.slice(1).every((q, i) => graph.segments.every((g) => g.p1 == to || g.p2 == to || g.p1 == e || g.p2 == e || !getIntersection(pts[i], q, g.p1, g.p2)));
+      };
+      // (never a motorway that just stops: if no way is clear, the nearest one anyway)
+      const n = near.find(clear) || near[0] || this.nodes.filter((n) => n.edge).sort((a, b) => distance(a, e) - distance(b, e))[0];
+      taken.add(n);
+      road(curve(n), "road");
+    });
   }
 
   /* ---- 5. depots along the edge of town ---- */
@@ -664,7 +776,7 @@ class CityGen {
     const pairs = (list) => list.map((s) => [index.get(s.p1), index.get(s.p2)]);
     for (const k of Object.keys(this.kinds)) w[k + "s"] = pairs(this.kinds[k]);
     w.oneWay = pairs(this.oneWay);
-    w.motorwayEnds = [];
+    w.motorwayEnds = (this.motorwayEndPoints || []).map((p) => index.get(p));
     w.depots = this.depots.map((d) => ({ ...d, p: index.get(d.p), q: index.get(d.q) }));
     w.roundabouts = this.rings.map(({ x, y, r, entries }) => ({ x, y, r, entries: entries.map((p) => index.get(p)) }));
     if (this.rails) w.railway = { points: this.rails.map((p) => [Math.round(p.x), Math.round(p.y)]) };

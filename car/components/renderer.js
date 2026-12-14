@@ -191,7 +191,7 @@ class TownRenderer {
   /* ---- every frame ---- */
 
   // ctx is already set up by the viewport: 1 unit = 1 px of the world
-  draw(ctx, viewport, { cars, people, bestCar, dpr, railway }) {
+  draw(ctx, viewport, { cars, people, bestCar, dpr, railway, senses = true }) {
     const { zoom } = viewport;
     this.zoom = zoom;
     const eye = scale(viewport.getOffset(), -1);
@@ -231,7 +231,8 @@ class TownRenderer {
     this.#drawShadows(ctx, visible);
     this.tunnels.drawShadows(ctx, near, this.daylight.shadow);
     for (const p of visible.people) p.draw(ctx);
-    this.#drawSenses(ctx, bestCar);
+    if (senses) this.#drawSenses(ctx, bestCar);
+    else this.#drawMark(ctx, bestCar);
     for (const c of visible.cars) if (!c.above) this.#drawCar(ctx, c);
     if (railway) this.rails.drawTrains(ctx, railway, near);
     this.motorway.drawBridges(ctx, near);
@@ -250,6 +251,47 @@ class TownRenderer {
     }
     if (this.quality.sky) this.scenery.drawSky(ctx, this.daylight, near);
     this.#drawLight(ctx, visible, eye, zoom, dpr);
+    if (this.quality.detail) this.#grade(ctx, dpr);
+  }
+
+  /* the finish: the light a little warmer in the middle and darker towards the corners, like a
+     photo. On the whole screen, after everything else */
+  #grade(ctx, dpr) {
+    const { width, height } = ctx.canvas;
+    if (!this.vignette || this.vignette.w != width || this.vignette.h != height) {
+      const v = document.createElement("canvas");
+      v.width = Math.max(1, Math.round(width / 4));
+      v.height = Math.max(1, Math.round(height / 4));
+      const g = v.getContext("2d");
+      const r = Math.hypot(v.width, v.height) / 2;
+      const soft = g.createRadialGradient(v.width / 2, v.height / 2, r * 0.35, v.width / 2, v.height / 2, r);
+      soft.addColorStop(0, "rgba(255, 236, 200, 0.05)");
+      soft.addColorStop(0.55, "rgba(255, 236, 200, 0)");
+      soft.addColorStop(1, "rgba(18, 28, 40, 0.32)");
+      g.fillStyle = soft;
+      g.fillRect(0, 0, v.width, v.height);
+      this.vignette = { canvas: v, w: width, h: height };
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.vignette.canvas, 0, 0, width, height);
+    ctx.restore();
+  }
+
+  // the one you follow, when the brain is closed: a soft ring on the road under it
+  #drawMark(ctx, car) {
+    if (!car || car.damaged) return;
+    const r = car instanceof Person ? 15 : car.truck || car.bus ? 60 : 38;
+    ctx.save();
+    const glow = ctx.createRadialGradient(car.x, car.y, r * 0.55, car.x, car.y, r);
+    glow.addColorStop(0, "rgba(255, 255, 255, 0)");
+    glow.addColorStop(0.8, "rgba(255, 255, 255, 0.22)");
+    glow.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(car.x, car.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   // how far p is from the edge of a polygon, without making any objects
@@ -290,10 +332,88 @@ class TownRenderer {
         }
       }
     }
-    for (let i = 0; i < 900; i++) {
-      g.fillStyle = i % 2 ? "rgba(40, 84, 34, 0.22)" : "rgba(190, 220, 130, 0.2)";
-      g.fillRect(r(i, 5) * S, r(i, 6) * S, 2, 4 + r(i, 7) * 4);
+    for (let i = 0; i < 2400; i++) {
+      g.fillStyle = i % 2 ? "rgba(40, 84, 34, 0.26)" : "rgba(190, 220, 130, 0.22)";
+      g.save();
+      g.translate(r(i, 5) * S, r(i, 6) * S);
+      g.rotate((r(i, 8) - 0.5) * 0.9);
+      g.fillRect(0, 0, 1.6, 3 + r(i, 7) * 5);
+      g.restore();
     }
+    // a few small flowers
+    for (let i = 0; i < 40; i++) {
+      g.fillStyle = ["rgba(255, 255, 255, 0.7)", "rgba(255, 226, 90, 0.75)", "rgba(220, 150, 230, 0.6)"][i % 3];
+      g.beginPath();
+      g.arc(r(i, 11) * S, r(i, 12) * S, 1.6, 0, Math.PI * 2);
+      g.fill();
+    }
+    return tile;
+  }
+
+  // asphalt: grey with grit, light and dark, and patches where it was mended
+  static #asphaltTile() {
+    const S = 256;
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = S;
+    const g = tile.getContext("2d");
+    const r = (i, k) => TownRenderer.hash(i * 2.13, k * 5.37);
+    g.fillStyle = "#6b6f76";
+    g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 14; i++) {
+      const rad = 30 + r(i, 3) * 70;
+      for (const ox of [-S, 0, S]) {
+        for (const oy of [-S, 0, S]) {
+          const x = r(i, 1) * S + ox;
+          const y = r(i, 2) * S + oy;
+          const soft = g.createRadialGradient(x, y, 0, x, y, rad);
+          const c = i % 3 ? "60, 63, 70" : "128, 130, 134";
+          soft.addColorStop(0, `rgba(${c}, 0.16)`);
+          soft.addColorStop(1, `rgba(${c}, 0)`);
+          g.fillStyle = soft;
+          g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+        }
+      }
+    }
+    for (let i = 0; i < 2600; i++) {
+      g.fillStyle = i % 3 ? "rgba(30, 32, 38, 0.22)" : "rgba(200, 200, 205, 0.18)";
+      const s = 1 + r(i, 9) * 1.6;
+      g.fillRect(r(i, 5) * S, r(i, 6) * S, s, s);
+    }
+    return tile;
+  }
+
+  // the pavement: square tiles, a few a bit darker
+  static #pavingTile() {
+    const S = 96;
+    const T = 24;
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = S;
+    const g = tile.getContext("2d");
+    const r = (i, k) => TownRenderer.hash(i * 3.71, k * 1.93);
+    g.fillStyle = "#d3cdbf";
+    g.fillRect(0, 0, S, S);
+    for (let y = 0, i = 0; y < S; y += T) {
+      for (let x = 0; x < S; x += T, i++) {
+        const v = r(i, 1);
+        if (v < 0.25) {
+          g.fillStyle = "rgba(120, 110, 95, 0.12)";
+          g.fillRect(x, y, T, T);
+        } else if (v > 0.85) {
+          g.fillStyle = "rgba(255, 255, 255, 0.18)";
+          g.fillRect(x, y, T, T);
+        }
+      }
+    }
+    g.strokeStyle = "rgba(110, 102, 88, 0.35)";
+    g.lineWidth = 1.2;
+    g.beginPath();
+    for (let k = 0; k <= S; k += T) {
+      g.moveTo(k, 0);
+      g.lineTo(k, S);
+      g.moveTo(0, k);
+      g.lineTo(S, k);
+    }
+    g.stroke();
     return tile;
   }
 
@@ -319,13 +439,34 @@ class TownRenderer {
     for (const o of this.roads) if (seen(o, 60)) TownRenderer.#trace(ctx, o.points);
     ctx.lineJoin = "round";
     ctx.lineCap = "butt";
-    for (const [width, color] of [[60, "#8f8b80"], [54, "#cfc9bb"], [10, "#a39e92"]]) {
+    // the grit and the tiles only close up: from far away you do not see them, and they cost time
+    const fine = this.quality.detail > 0 && this.zoom < 2.2;
+    if (fine && !this.asphalt) {
+      this.asphalt = ctx.createPattern(TownRenderer.#asphaltTile(), "repeat");
+      this.paving = ctx.createPattern(TownRenderer.#pavingTile(), "repeat");
+    }
+    // a soft shadow on the grass along the edge of the pavement
+    if (fine) {
+      ctx.lineWidth = 70;
+      ctx.strokeStyle = "rgba(30, 50, 20, 0.12)";
+      ctx.stroke();
+    }
+    for (const [width, color] of [[60, "#8f8b80"], [54, fine ? this.paving : "#cfc9bb"], [10, "#a39e92"]]) {
       ctx.lineWidth = width;
       ctx.strokeStyle = color;
       ctx.stroke();
     }
-    ctx.fillStyle = "#6d7178";
+    ctx.fillStyle = fine ? this.asphalt : "#6d7178";
     ctx.fill();
+    if (fine) {
+      // the kerb throws a little shadow on the road
+      ctx.save();
+      ctx.clip();
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = "rgba(20, 22, 28, 0.28)";
+      lines(this.borders); // the outline of all roads together: the pieces overlap
+      ctx.restore();
+    }
     ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
     ctx.lineWidth = 3;
     lines(this.borders);

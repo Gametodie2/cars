@@ -582,11 +582,11 @@ function drawFrame(time, seconds) {
   const viewPoint = scale(viewport.getOffset(), -1);
   viewport.reset();
   if (OLD) world.draw(carCtx, viewPoint, false);
-  else renderer.draw(carCtx, viewport, { cars: allCars(), people: town.people, bestCar, dpr: viewport.dpr, railway: town.railway });
+  else renderer.draw(carCtx, viewport, { cars: allCars(), people: town.people, bestCar, dpr: viewport.dpr, railway: town.railway, senses: !!brainPanel && !brainPanel.panel.classList.contains("closed") });
   if (!OLD) {
     const css = { w: carCanvas.width / viewport.dpr, h: carCanvas.height / viewport.dpr };
     weather.draw(carCtx, css.w, css.h, viewport.dpr, seconds, viewport.zoom, settings.preset.rain);
-    sound.update(seconds, { eye: viewPoint, zoom: viewport.zoom, width: css.w * viewport.zoom, cars: allCars(), rain: weather.amount.rain, day: 1 - daylight.dark });
+    sound.update(seconds, { eye: viewPoint, zoom: viewport.zoom, width: css.w * viewport.zoom, cars: allCars(), rain: weather.amount.rain, day: 1 - daylight.dark, follow: (freemode.free && !freemode.driving) || bestCar instanceof Person ? null : bestCar, paused: clock.paused });
     if (profile) profile.update(bestCar, time);
     showNumbers(time);
   }
