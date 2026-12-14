@@ -71,7 +71,7 @@ class Car {
         this.damaged = this.hitPerson = true;
       }
       // driving through red, or past a stop line without stopping, ends the run like hitting a wall
-      if (!this.damaged && signs.length) {
+      if (!this.damaged && signs.length && !this.player) { // (you may break the rules yourself)
         this.ran = brokeRule(this, signs);
         if (this.ran) this.damaged = true;
       }
@@ -145,15 +145,18 @@ class Car {
   }
 
   #move() {
+    // on a wet road the brakes grip less, and in rain or fog everybody drives a bit slower (weather.js)
+    const { grip = 1, slower = 1 } = globalThis.WEATHER || {};
+    const maxSpeed = this.maxSpeed * slower;
     if (this.controls.forward) {
       this.speed += this.acceleration;
     }
     if (this.controls.reverse) {
-      this.speed -= this.acceleration;
+      this.speed -= this.acceleration * (this.speed > 0 ? grip : 1);
     }
 
-    if (this.speed > this.maxSpeed) {
-      this.speed = this.maxSpeed;
+    if (this.speed > maxSpeed) {
+      this.speed = Math.max(maxSpeed, this.speed - this.acceleration);
     }
     if (this.speed < -this.maxSpeed / 2) {
       this.speed = -this.maxSpeed / 2;

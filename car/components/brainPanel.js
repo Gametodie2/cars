@@ -1,7 +1,7 @@
 /* The car's neural network in a small panel: what it senses on the left, what it does on the
    right. Bright lines carry a signal right now: amber pushes the next neuron on, blue holds it back. */
 class BrainPanel {
-  static INPUTS = ["Road ahead", "Road right", "Speed", "Red light", "Yellow light", "Green light", "Stop sign", "Car ahead", "Give way", "Limit 30", "Limit 50", "Limit 70", "Person", "Motorway", "Arrow left", "Arrow ahead", "Arrow right", "Must go left", "Must go ahead", "Must go right", "Depot"];
+  static INPUTS = ["Road ahead", "Road right", "Speed", "Red light", "Yellow light", "Green light", "Stop sign", "Car ahead", "Give way", "Limit 30", "Limit 50", "Limit 70", "Person", "Motorway", "Arrow left", "Arrow ahead", "Arrow right", "Must go left", "Must go ahead", "Must go right", "Depot / stop"];
   static OUTPUTS = ["Gas", "Left", "Right", "Brake", "Left lane", "Right lane"];
   static WIDTH = 330;
   static HEIGHT = 290;
@@ -27,14 +27,21 @@ class BrainPanel {
     this.button.setAttribute("aria-expanded", open);
   }
 
+  static says(car) {
+    return BrainPanel.#sees(car);
+  }
+
   // one line about what is going on
   static #sees(car) {
     if (car instanceof Person) {
-      if (car.state == "walks") return "Crossing the road";
-      if (car.state != "kerb") return "Walking on the pavement";
-      return car.walking ? "Safe: starts to cross" : "Waiting for a car";
+      if (car.leader && !car.inside) return "Holding " + (car.leader.who.gender == "f" ? "mum's" : "dad's") + " hand";
+      if (car.state == "kerb") return car.walking ? "Safe: starts to cross" : "Waiting for a car";
+      return car.doing;
     }
+    if (car == world.player) return "You are driving";
     const { eyes } = car;
+    const ride = car.bus && car.nav.delivery;
+    if (ride && ride.busy) return `Line ${ride.line.number} at ${ride.trips[0].depot.name}: people get on`;
     if (car.truck && car.nav.delivery.busy) return (car.nav.delivery.trips[0].load ? "Loading" : "Unloading") + " at depot " + car.nav.delivery.trips[0].depot.name;
     const light = eyes.nearest("light");
     const stop = eyes.nearest("stop");
@@ -45,6 +52,7 @@ class BrainPanel {
     if (car.wait != null) return "Others go first";
     if (eyes.carHit) return "Car in front of it";
     if (car.nav.pass && car.nav.pass.on) return "Overtaking";
+    if (ride && ride.trips[0]) return `Line ${ride.line.number} to ${ride.trips[0].depot.name}, ${ride.passengers} on board`;
     if (car.truck && car.nav.delivery.trips[0]) {
       const { depot, load } = car.nav.delivery.trips[0];
       return `${load ? "Going to load" : "Delivering"} at depot ${depot.name}`;
@@ -70,7 +78,7 @@ class BrainPanel {
     if (this.owner != car) {
       this.owner = car;
       this.glow.clear();
-      this.button.firstElementChild.textContent = `The ${person ? "pedestrian" : car.truck ? "truck" : "car"}'s brain`;
+      this.button.firstElementChild.textContent = `The ${person ? "pedestrian" : car.truck ? "truck" : car.bus ? "bus" : "car"}'s brain`;
     }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (this.canvas.width != W * dpr) {

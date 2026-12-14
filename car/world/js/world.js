@@ -238,7 +238,7 @@ class World {
   }
 
   #updateLights() {
-    const lights = this.markings.filter((m) => m instanceof Light && !m.junction); // (the others: traffic.js)
+    const lights = this.markings.filter((m) => m instanceof Light && !m.junction && !m.crossing); // (the others: traffic.js)
     const controlCenters = [];
     for (const light of lights) {
       const point = getNearestPoint(light.center, this.#getIntersections());

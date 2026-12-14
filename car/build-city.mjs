@@ -262,6 +262,53 @@ function city() {
   for (const [p, q, more] of [[B, A], [C, B], [A, D, { to: 100 }], [E, D], [F, E], [F, C], [B, middle], [middle, B]]) row(p, q, { ...tall, edge: 300, from: 120, to: 120, ...more });
   const house = { edge: 50, sizes: [170, 190, 150], depth: 130, from: 150, to: 200 };
   for (const [p, q] of [[at(3388, 6441), A], [at(5099, 6810), C], [F, at(6950, 8099)], [middle, B]]) row(p, q, house), row(q, p, { ...house, from: 200, to: 150 });
+  /* ---- a new quarter in the fields in the east, inside the motorway ----
+     off the Hilltop road, and back to it over the railway (a level crossing)
+     N0 (on the Hilltop road)
+       \
+          J1 ---- E1
+          |       |
+     ==== W1 ---- E2        ==== to the Hilltop road, over the railway
+          |       |
+          J3 ---- E3
+          |       |
+          J4 ---- E4      */
+  const split = (p, q, x, y) => {
+    const s = graph.segments.find((g) => (g.p1 == p && g.p2 == q) || (g.p1 == q && g.p2 == p));
+    graph.segments.splice(graph.segments.indexOf(s), 1);
+    const m = point(x, y);
+    road([p, m], "road");
+    road([m, q], "road");
+    return m;
+  };
+  const N0 = at(10982, 1437); // on the Hilltop road, between the level crossing and the depot
+  const [J1, W1, J3, J4, E1, E2, E3, E4] = [[12330, 2200], [12350, 3200], [12250, 4200], [11950, 5100], [13250, 2250], [13350, 3250], [13150, 4300], [12700, 5300]].map((p) => point(...p));
+  const bend = (...pts) => pts.map((p) => point(...p));
+  const quarter = [
+    [N0, ...bend([11650, 1650]), J1], [J1, W1], [W1, J3], [J3, J4],
+    [J1, E1], [E1, E2], [E2, E3], [E3, E4],
+    [W1, E2], [J3, E3], [J4, E4],
+    [W1, ...bend([11600, 3300], [10500, 3250], [10150, 2700]), at(10065, 1998)],
+  ];
+  for (const way of quarter) road(way, "road");
+  const fresh = added.slice(-quarter.reduce((n, w) => n + w.length - 1, 0));
+  world.buildings = world.buildings.filter(({ base: { points: p } }) => p.every((q) => fresh.every((s) => s.distanceToPoint(q) > 80)));
+  world.trees = world.trees.filter((t) => fresh.every((s) => s.distanceToPoint(t.center) > 120));
+  // houses along both sides of every street
+  const homes = { edge: 50, sizes: [170, 190, 150, 210], depth: 130, from: 130, to: 130 };
+  for (const way of quarter) {
+    for (let i = 0; i < way.length - 1; i++) {
+      row(way[i], way[i + 1], homes);
+      row(way[i + 1], way[i], homes);
+    }
+  }
+  // and trees in the gardens behind them
+  for (let i = 0; i < 700; i++) {
+    const c = new Point(11500 + hash(i + 5000) * 2000, 1200 + hash(i + 6000) * 4300);
+    const room = fresh.every((s) => s.distanceToPoint(c) > 300) && world.buildings.every((b) => !b.base.containsPoint(c) && b.base.distanceToPoint(c) > 60);
+    if (room && world.trees.every((t) => distance(t.center, c) > 150)) world.trees.push({ center: c });
+  }
+
   // trees in the park
   const pond = { x: 4780, y: 7950, r: 125 };
   for (let i = 0; i < 400; i++) {
@@ -283,6 +330,42 @@ function city() {
     e.skeleton = s;
     return e;
   });
+  /* ---- the railway: through the fields inside the motorway, see rails.js ----
+     a smooth line through these points, from the station by the Hilltop road to the one in the south */
+  const knots = [[8950, 1760], [9500, 1520], [10050, 1300], [10450, 1350], [10650, 1750], [10850, 2500], [11150, 3500], [11250, 4500],
+    [10900, 5400], [10500, 6100], [9660, 7370], [9250, 8050], [8950, 8560]].map(([x, y]) => new Point(x, y));
+  const curve = [];
+  for (let i = 0; i < knots.length - 1; i++) {
+    const [p0, p1, p2, p3] = [knots[Math.max(0, i - 1)], knots[i], knots[i + 1], knots[Math.min(knots.length - 1, i + 2)]];
+    for (let k = 0; k < 40; k++) {
+      const u = k / 40;
+      const f = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (-a + 3 * b - 3 * c + d) * u * u * u);
+      curve.push(new Point(f(p0.x, p1.x, p2.x, p3.x), f(p0.y, p1.y, p2.y, p3.y)));
+    }
+  }
+  curve.push(knots.at(-1));
+  // the same line, a point every 20 px
+  const rails = [curve[0]];
+  for (let i = 1, left = 0; i < curve.length; i++) {
+    const [p, q] = [curve[i - 1], curve[i]];
+    const d = distance(p, q);
+    let at = 20 - left;
+    while (at <= d) {
+      rails.push(lerp2D(p, q, at / d));
+      at += 20;
+    }
+    left = d - (at - 20);
+  }
+  const railSegments = rails.slice(1).map((q, i) => new Segment(rails[i], q));
+  const nearRails = (p, r) => railSegments.some((s) => Math.abs(s.p1.x - p.x) < r + 30 && Math.abs(s.p1.y - p.y) < r + 30 && s.distanceToPoint(p) < r);
+  world.buildings = world.buildings.filter(({ base: { points: p } }) => [...p, average(p[0], p[2])].every((q) => !nearRails(q, 130)));
+  world.trees = world.trees.filter((t) => !nearRails(t.center, 150));
+  // the stations: a building next to the platform needs room, on the side away from the road
+  for (const end of [rails.slice(0, 36), rails.slice(-36)]) {
+    world.buildings = world.buildings.filter(({ base: { points: p } }) => p.every((q) => end.every((r) => distance(q, r) > 330)));
+    world.trees = world.trees.filter((t) => end.every((r) => distance(t.center, r) > 340));
+  }
+
   world.envelopes = envelopes();
   world.roadBorders = Polygon.union(envelopes().map((e) => e.poly));
   console.log("houses", housesBefore, "->", world.buildings.length, "road sides", world.roadBorders.length, "motorway px", Math.round(total));
@@ -305,7 +388,8 @@ function city() {
   };
   const kinds = (k) => graph.segments.filter((s) => s.kind == k).map((s) => [graph.points.indexOf(s.p1), graph.points.indexOf(s.p2)]);
   return [
-    "// made by build-city.mjs",
+    "// made by build-city.mjs: the hand-made town, for ?classic (main.js makes a new one on every visit)",
+    "function classicWorld() {",
     `const world = World.load(${JSON.stringify(info, short)});`,
     "// pairs of points of the graph: pieces of road of a special kind",
     ...["motorway", "ramp", "bridge", "yard", "wide"].map((k) => `world.${k}s = ${JSON.stringify(kinds(k))};`),
@@ -316,7 +400,11 @@ function city() {
     "// the tall buildings in the centre, and the park and the square there",
     `for (const i of ${JSON.stringify(world.buildings.map((b, i) => (b.tower ? i : -1)).filter((i) => i >= 0))}) world.buildings[i].tower = true;`,
     `world.centre = ${JSON.stringify({ x0: 2900, y0: 7050, x1: 5650, y1: 8800, park: park.map(xy), plaza: plaza.map(xy), pond })};`,
+    "// the railway: a point every 20 px, from one station to the other (rails.js)",
+    `world.railway = ${JSON.stringify({ points: rails.map((p) => [Math.round(p.x), Math.round(p.y)]) })};`,
     `world.depots = ${JSON.stringify(depots.map((d) => ({ ...d, p: graph.points.indexOf(d.p), q: graph.points.indexOf(d.q) })), short)};`,
+    "return world;",
+    "}",
     "",
   ].join("\n");
 }

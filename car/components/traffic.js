@@ -36,8 +36,12 @@ class Junctions {
     if (next.away > ASK || (nav.pass && nav.pass.on)) return;
     // joining the motorway: the cars on it go first
     const joins = merge && !this.map.motorway.has(RoadMap.key(next.from, next.j));
+    // and onto a roundabout: the cars going round go first
+    const ring = this.map.entries.has(next.j) && !this.map.oneWay.has(next.from + ">" + next.j);
     const p = this.map.points[next.j];
-    const clear = !joins || !cars.some((c) => c != car && c.nav.ahead(c).some((o) => o.j == next.j && o.from != next.from && o.away < 620 && o.away > -110) && distance(c, p) < 700);
+    const clear =
+      (!joins || !cars.some((c) => c != car && c.nav.ahead(c).some((o) => o.j == next.j && o.from != next.from && o.away < 620 && o.away > -110) && distance(c, p) < 700)) &&
+      (!ring || !cars.some((c) => c != car && Math.abs(c.speed) > 0.2 && distance(c, p) < 420 && c.nav.ahead(c).some((o) => o.j == next.j && o.from != next.from && o.away < 240 && o.away > -40)));
     const now = this.busy.get(next.j);
     if (now && now.cars.has(car)) return;
     // behind another car: only with enough room not to have to stop halfway
@@ -131,6 +135,9 @@ class Town {
     Object.assign(this, { world, map, signs, carInfos });
     this.depots = world.depots || [];
     this.junctions = new Junctions(map);
+    this.railway = world.railway ? new Railway(world) : null;
+    this.lines = world.busLines || [];
+    this.stops = [...new Set(this.lines.flatMap((l) => l.stops))];
     this.lights = new SmartLights(world.markings);
     this.cars = [];
     const footpaths = new Footpaths(world);
@@ -139,26 +146,68 @@ class Town {
       ...TownRenderer.lampsOf(world).map(({ x, y }) => ({ x, y, r: 4 })),
       ...world.markings.filter((m) => m instanceof SpeedLimit).map(({ center: { x, y } }) => ({ x, y, r: 9 })),
     ];
+    this.footpaths = footpaths;
     this.people = [];
-    for (let i = 0; i < Town.PEOPLE && footpaths.doors.length; i++) this.people.push(new Person(footpaths, walkerBrain));
+    this.setPeople(Town.PEOPLE);
+  }
+
+  /* about `count` grown-ups, some of them with a child or two by the hand */
+  setPeople(count) {
+    const { footpaths } = this;
+    if (!footpaths.doors.length) return;
+    const adults = () => this.people.filter((p) => !p.leader);
+    while (adults().length > count) {
+      const p = adults().at(-1);
+      this.people = this.people.filter((q) => q != p && q.leader != p);
+    }
+    while (adults().length < count) {
+      const parent = new Person(footpaths, walkerBrain);
+      parent.plan();
+      this.people.push(parent);
+      const { who } = parent;
+      if (who.group != "adult" || who.age < 24 || who.age > 52 || who.jogger || Math.random() > 0.3) continue;
+      const kids = Math.random() < 0.6 ? 1 : 2;
+      for (let k = 0; k < kids; k++) {
+        const child = new Person(footpaths, walkerBrain, Citizens.make("child", who.last), parent);
+        child.side = k ? -1 : 1;
+        Object.assign(child, { x: parent.x, y: parent.y, heading: parent.heading });
+        this.people.push(child);
+      }
+    }
+  }
+
+  // the people near p: they are sorted into squares of 50 px once per step
+  #crowdAround(p) {
+    const S = 50;
+    const x = Math.floor(p.x / S);
+    const y = Math.floor(p.y / S);
+    const out = [];
+    for (let i = -1; i <= 1; i++) {
+      for (let j = -1; j <= 1; j++) {
+        const list = this.crowd.get((x + i) * 65536 + (y + j));
+        if (list) out.push(...list);
+      }
+    }
+    return out;
   }
 
   // a new car somewhere with nobody near
-  add(color, info, truck = false) {
+  add(color, info, truck = false, line = null) {
     for (let i = 0; i < 80; i++) {
       const others = this.cars.map((c) => c.nav.delivery).filter(Boolean);
-      const nav = new Navigator(this.map, this.world.roadWidth, null, truck ? new Delivery(this.depots, others) : null);
+      const job = line ? new BusRide(line) : truck ? new Delivery(this.depots, others) : null;
+      const nav = new Navigator(this.map, this.world.roadWidth, null, job);
       const { start } = nav;
       if (this.cars.some((c) => distance(c, start) < 320)) continue;
-      const car = new Car(start.x, start.y, 30, 50, "AI", start.angle, 3, color);
+      const car = new Car(start.x, start.y, 30, 50, "AI", start.angle, 3, line ? line.color : color);
       car.load({ ...info, brain: JSON.parse(JSON.stringify(info.brain)) });
-      if (!truck) {
+      if (!truck && !line) {
         // a car has no business at a depot: without that sense
         const { inputs, weights } = car.brain.levels[0];
         while (inputs.length > 20) inputs.pop(), weights.pop();
       }
-      Object.assign(car, { nav, info, color, truck, still: 0, downtime: 0, level: 0, gone: 0 });
-      if (truck) car.trailer = new Trailer(car);
+      Object.assign(car, { nav, info, color: line ? line.color : color, truck, bus: line, still: 0, downtime: 0, level: 0, gone: 0 });
+      if (truck || line) car.trailer = new Trailer(car); // a bus bends in the middle
       this.cars.push(car);
       return car;
     }
@@ -186,7 +235,7 @@ class Town {
       around.push({ c, ahead: -dx * sin - dy * cos, right: dx * cos - dy * sin });
     }
     if (!nav.pass) {
-      if (car.truck || left < 2200 || !car.eyes.carHit || car.eyes.carHit.away > 330 || car.eyes.limit < 120) return;
+      if (car.truck || car.bus || left < 2200 || !car.eyes.carHit || car.eyes.carHit.away > 330 || car.eyes.limit < 120) return;
       const slow = around.find(({ ahead, right, c }) => ahead > 60 && ahead < 420 && Math.abs(right) < 45 && c.speed < 2.6);
       const free = around.every(({ c, ahead, right }) => ahead > 450 || ahead < -420 || (!(c.nav.pass && c.nav.pass.on) && right > -30));
       if (!slow || !free) return;
@@ -237,7 +286,20 @@ class Town {
   update() {
     const trailers = this.cars.filter((c) => c.trailer).map((c) => c.trailer);
     this.lights.update(this.cars);
-    for (const p of this.people) p.update([...this.cars, ...trailers], this.people);
+    if (this.railway) this.railway.update(this.cars, this.outdoors || this.people);
+    // now and then somebody comes to wait at a bus stop
+    for (const s of this.stops) if (s.waiting < 7 && Math.random() < 1 / 500) s.waiting++;
+    // (people indoors are not in anybody's way)
+    this.crowd = new Map();
+    for (const p of this.people) {
+      if (p.inside) continue;
+      const k = Math.floor(p.x / 50) * 65536 + Math.floor(p.y / 50);
+      if (!this.crowd.has(k)) this.crowd.set(k, []);
+      this.crowd.get(k).push(p);
+    }
+    const traffic = [...this.cars, ...trailers];
+    for (const p of this.people) p.update(traffic, this.#crowdAround(p));
+    this.outdoors = this.people.filter((p) => !p.inside);
     for (const car of this.cars) {
       // off the road it thought it was on (it took another way at a junction): where is it?
       if (car.nav.lost(car)) car.nav.relocate(car);
@@ -253,11 +315,11 @@ class Town {
       car.above = this.map.byBridge(car.nav.piece); // drawn over the bridge, so also while driving up
       car.level = this.map.bridges.has(car.nav.piece) ? 1 : 0; // on the bridge or under it
       car.fast = this.map.motorway.has(car.nav.piece);
-      if (car.truck) {
+      if (car.nav.delivery) {
         car.bay = car.nav.bayAway(car);
         car.nav.delivery.update(car, car.bay);
       }
-      car.update(borders, this.cars.filter((c) => c != car && (c.level || 0) == car.level && distance(c, car) < 500).flatMap((c) => (c.trailer ? [c, c.trailer] : [c])), this.signs, this.people);
+      car.update(borders, (this.extra ? [...this.cars, this.extra] : this.cars).filter((c) => c != car && (c.level || 0) == car.level && distance(c, car) < 500).flatMap((c) => (c.trailer ? [c, c.trailer] : [c])), this.signs, this.outdoors);
       if (car.trailer) car.trailer.update();
       car.gone += car.speed;
       car.still = Math.abs(car.speed) < 0.05 ? car.still + 1 : 0;

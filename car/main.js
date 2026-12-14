@@ -7,7 +7,8 @@ const dashboardCanvas = document.getElementById("dashboardCanvas");
 const params = new URLSearchParams(location.search);
 const EMBED = params.has("embed") || window.self !== window.top;
 const OLD = params.has("old"); // ?old: how it was, to compare with
-const DPR = () => (OLD ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+const settings = new Settings(); // graphics, weather (settings.js)
+const DPR = () => (OLD ? 1 : settings.dpr());
 document.body.classList.toggle("old", OLD);
 var viewport; // assigned below; layout() may run before it exists
 const isNarrow = () => EMBED || window.innerWidth < 760;
@@ -42,9 +43,11 @@ miniMapCanvas.height = 250;
 const carCtx = carCanvas.getContext("2d");
 const networkCtx = networkCanvas.getContext("2d");
 
-// const worldString = localStorage.getItem("world");
-// const worldInfo = worldString ? JSON.parse(worldString) : null;
-// const world = worldInfo ? World.load(worldInfo) : new World(new Graph());
+/* A new town on every visit (cityGen.js), unless the link has a seed: ?seed=123 is always the
+   same town. ?classic is the hand-made one. */
+const CLASSIC = OLD || params.has("classic");
+const SEED = params.has("seed") ? parseInt(params.get("seed"), 10) >>> 0 : Math.floor(Math.random() * 1e6);
+const world = CLASSIC ? classicWorld() : CityGen.generate(SEED);
 viewport = new Viewport(carCanvas, world.zoom, world.offset);
 layout();
 const miniMap = new MiniMap(miniMapCanvas, world.graph, 200, DPR());
@@ -52,17 +55,25 @@ const miniMap = new MiniMap(miniMapCanvas, world.graph, 200, DPR());
 // lights and stop signs at random junctions, and a town full of cars that each pick their own way
 // (signs.js, navigator.js, traffic.js)
 const roadMap = new RoadMap(world.graph, world);
-world.tunnels = OLD ? [] : Tunnel.find(world, roadMap);
-placeSigns(world, roadMap);
-// no new zebra crossings where you would not see people coming
-world.markings = world.markings.filter((m) => !(m.extra && world.tunnels.some((t) => t.covers(m.center, 180))));
+// which junction gets lights, where the zebra crossings and bus stops are: the same for the same seed
+withSeed(SEED + 1, () => {
+  world.tunnels = OLD ? [] : Tunnel.find(world, roadMap);
+  placeSigns(world, roadMap);
+  placeRoundaboutSigns(world, roadMap);
+  // no new zebra crossings where you would not see people coming
+  world.markings = world.markings.filter((m) => !((m.extra || m.generated) && world.tunnels.some((t) => t.covers(m.center, 180))));
+  world.busLines = OLD ? [] : placeBusStops(world, roadMap);
+});
+Town.PEOPLE = isNarrow() ? Math.min(60, settings.preset.people) : settings.preset.people;
 const town = new Town(world, roadMap, signsOf(world), [carInfo, { ...carInfo, brain: secondBrain }]);
-const TRAFFIC = isNarrow() ? 16 : 24;
+const traffic = () => (isNarrow() ? Math.min(16, settings.preset.cars) : settings.preset.cars);
+const TRAFFIC = traffic();
 const COLORS = ["#e23b3b", "#f2c230", "#f5f5f5", "#1c1c1e", "#8e44ad", "#e67e22", "#16a085", "#7f8c8d"];
 const randomOf = (list) => list[Math.floor(Math.random() * list.length)];
 let bestCar = town.add("blue", carInfo); // the car you follow
 for (let i = 1; i < TRAFFIC; i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
 if (town.depots.length) for (let i = 0; i < (isNarrow() ? 4 : 8); i++) town.add(randomOf(COLORS), randomOf(town.carInfos), true); // trucks
+for (const line of town.lines) for (let i = 0; i < (isNarrow() ? 1 : 2); i++) town.add(null, randomOf(town.carInfos), false, line); // buses
 
 const dashboard = new Dashboard(dashboardCanvas, bestCar);
 window.addEventListener("resize", layout);
@@ -72,22 +83,162 @@ const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 14
 const scenery = OLD ? null : new Scenery(world);
 const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
 if (scenery) miniMap.addWater(scenery);
+if (world.railway && !OLD) miniMap.addRails(world.railway.points);
 const brainPanel = OLD ? null : new BrainPanel(document.getElementById("brain"), !isNarrow());
+const profile = OLD ? null : new ProfileCard(document.getElementById("profile"));
 const bigMap = OLD ? null : new BigMap(world, miniMap);
+const weather = new Weather(settings.weather);
+const sound = new CitySound();
+const freemode = new Freemode(world, town, roadMap);
+
+/* ---- graphics: fewer details, cars and people on a slower computer (settings.js) ---- */
+
+function applyGraphics() {
+  const preset = settings.preset;
+  if (renderer) Object.assign(renderer.quality, preset);
+  layout();
+  town.setPeople(isNarrow() ? Math.min(60, preset.people) : preset.people);
+  // as many ordinary cars as the setting says (trucks and buses stay)
+  const ordinary = () => town.cars.filter((c) => !c.truck && !c.bus);
+  while (ordinary().length > traffic()) {
+    const car = ordinary().reverse().find((c) => c != bestCar);
+    if (!car) break;
+    town.remove(car);
+  }
+  for (let i = ordinary().length; i < traffic(); i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
+}
+applyGraphics();
+
+const panel = new SettingsPanel(settings, {
+  onGraphics: applyGraphics,
+  onWeather: (mode) => {
+    weather.set(mode);
+    showWeather();
+  },
+  // a new town: the same page with another seed
+  onTown: (seed) => {
+    const next = new URLSearchParams(location.search);
+    next.delete("classic");
+    next.set("seed", seed ?? Math.floor(Math.random() * 1e6));
+    location.search = next.toString();
+  },
+  link: () => {
+    const next = new URLSearchParams(location.search);
+    if (!CLASSIC) next.set("seed", SEED);
+    return location.origin + location.pathname + "?" + next.toString();
+  },
+});
+panel.showSeed(SEED, CLASSIC);
 
 /* ---- buttons ---- */
 
+const buttons = {
+  weather: document.getElementById("weatherButton"),
+  sound: document.getElementById("soundButton"),
+  drive: document.getElementById("driveButton"),
+  free: document.getElementById("freeButton"),
+};
+function showWeather() {
+  buttons.weather.textContent = "Weather: " + weather.label;
+}
+showWeather();
+function nextWeather() {
+  const order = ["changing", "clear", "rain", "fog"];
+  settings.weather = order[(order.indexOf(settings.weather) + 1) % order.length];
+  settings.save();
+  weather.set(settings.weather);
+  document.getElementById("weatherPick").value = settings.weather;
+  showWeather();
+}
+function toggleSound() {
+  const on = sound.toggle();
+  buttons.sound.textContent = on ? "Sound on" : "Sound off";
+  buttons.sound.setAttribute("aria-pressed", on);
+}
+function showModes() {
+  buttons.drive.setAttribute("aria-pressed", freemode.driving);
+  buttons.drive.textContent = freemode.driving ? "Stop driving" : "Drive";
+  buttons.free.setAttribute("aria-pressed", freemode.free);
+  document.body.classList.toggle("freeCam", freemode.free);
+}
+
+// take the wheel of a car of your own, where you are looking now; or give it back
+let followedBefore = null;
+function toggleDrive() {
+  if (freemode.driving) {
+    const car = freemode.player;
+    freemode.stop();
+    const fresh = town.add(car.color, carInfo); // somebody else takes the car's place in town
+    if (bestCar == car) follow(town.cars.includes(followedBefore) ? followedBefore : fresh || randomOf(town.cars), true);
+    toast("You got out of the car");
+  } else {
+    followedBefore = bestCar;
+    // the car you follow: you take the wheel. Otherwise a car on the road near where you look
+    const mine = !freemode.free && !(bestCar instanceof Person) && !bestCar.truck && !bestCar.bus && !bestCar.damaged && town.cars.includes(bestCar);
+    const eye = freemode.free ? freemode.eye : bestCar;
+    const car = freemode.drive(eye, mine ? bestCar : null);
+    if (mine) {
+      followedBefore = null;
+      bestCar = car; // the same place: no glide
+    }
+    if (!car) return;
+    follow(car, true);
+    toast("Drive with W A S D or the arrow keys. R: a new car. C: get out");
+  }
+  showModes();
+}
+function toggleFree() {
+  if (freemode.free) {
+    freemode.free = false;
+    glide.x = freemode.eye.x - bestCar.x;
+    glide.y = freemode.eye.y - bestCar.y;
+  } else {
+    freemode.look({ x: bestCar.x + glide.x, y: bestCar.y + glide.y }, viewport.zoom);
+    toast("Drag to look around, wheel to zoom. Click a car or a person to follow them");
+  }
+  showModes();
+}
+
 document.getElementById("dayNight").addEventListener("click", () => daylight.toggle());
-window.addEventListener("keydown", (e) => {
-  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key.toLowerCase() == "n") daylight.toggle();
+buttons.weather.addEventListener("click", nextWeather);
+buttons.sound.addEventListener("click", toggleSound);
+buttons.drive.addEventListener("click", (e) => {
+  toggleDrive();
+  e.currentTarget.blur(); // or the space bar / Enter would press it again while driving
 });
+buttons.free.addEventListener("click", toggleFree);
+window.addEventListener("keydown", (e) => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, dialog")) return;
+  const key = e.key.toLowerCase();
+  if (key == "n") daylight.toggle();
+  if (key == "c") toggleDrive();
+  if (key == "f") toggleFree();
+  if (key == "v") toggleSound();
+  if (key == "i" && profile) profile.show(profile.closed);
+  if (key == "r" && freemode.driving) follow(freemode.reset(), true);
+  if (key == "escape" && freemode.driving) toggleDrive();
+});
+// in the free camera the keys move the view, when you are not driving
+const panKeys = new Set();
+window.addEventListener("keydown", (e) => panKeys.add(e.key.toLowerCase()));
+window.addEventListener("keyup", (e) => panKeys.delete(e.key.toLowerCase()));
+window.addEventListener("blur", () => panKeys.clear());
 
 /* ---- click a car, a truck or a person to go along with them ---- */
 
 const glide = { x: 0, y: 0 }; // where the view still is, seen from the car you follow
-function follow(car) {
+function follow(car, keep = false) {
   if (!car || car == bestCar) return;
+  // from the free camera: glide from where you were looking
+  if (freemode.free) {
+    freemode.free = false;
+    glide.x = freemode.eye.x - car.x;
+    glide.y = freemode.eye.y - car.y;
+    bestCar = car;
+    document.body.classList.toggle("onFoot", car instanceof Person);
+    showModes();
+    return;
+  }
   glide.x += bestCar.x - car.x;
   glide.y += bestCar.y - car.y;
   if (Math.hypot(glide.x, glide.y) > 3000) glide.x = glide.y = 0; // from the other side of town: no tour
@@ -105,7 +256,7 @@ carCanvas.addEventListener("wheel", () => (zoomTo = null), { passive: true });
 // the car at a place in the world, or null; `reach` is how far off you may click
 function carAt(place, reach) {
   let best = null;
-  for (const car of town.cars) {
+  for (const car of allCars()) {
     const away = Math.min(distance(car, place), car.trailer ? distance(car.trailer, place) : Infinity);
     if (away < reach) [best, reach] = [car, away];
   }
@@ -113,38 +264,74 @@ function carAt(place, reach) {
 }
 function pointedAt(e) {
   const place = viewport.getMouse(e);
-  const person = town.people.filter((p) => distance(p, place) < Math.max(14, 14 * viewport.zoom)).sort((a, b) => distance(a, place) - distance(b, place))[0];
+  const person = town.people.filter((p) => !p.inside && distance(p, place) < Math.max(14, 14 * viewport.zoom)).sort((a, b) => distance(a, place) - distance(b, place))[0];
   const car = carAt(place, Math.max(34, 24 * viewport.zoom));
   return person && (!car || distance(person, place) < distance(car, place)) ? person : car;
 }
-carCanvas.addEventListener("click", (e) => follow(pointedAt(e)));
+/* drag the map: the free camera, from where you are looking */
+const drag = { on: false, x: 0, y: 0, moved: 0 };
+carCanvas.addEventListener("pointerdown", (e) => {
+  if (e.button != 0) return;
+  Object.assign(drag, { on: true, x: e.clientX, y: e.clientY, moved: 0 });
+});
+window.addEventListener("pointermove", (e) => {
+  if (!drag.on) return;
+  const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  Object.assign(drag, { x: e.clientX, y: e.clientY });
+  if (drag.moved < 6) return;
+  if (!freemode.free) {
+    freemode.look({ x: bestCar.x + glide.x, y: bestCar.y + glide.y }, viewport.zoom);
+    showModes();
+  }
+  freemode.eye.x -= dx * viewport.zoom;
+  freemode.eye.y -= dy * viewport.zoom;
+});
+window.addEventListener("pointerup", () => (drag.on = false));
+carCanvas.addEventListener("click", (e) => {
+  if (drag.moved >= 6) return; // that was a drag, not a click
+  follow(pointedAt(e));
+});
 carCanvas.addEventListener("mousemove", (e) => {
+  if (drag.on) return;
   const car = pointedAt(e);
   carCanvas.style.cursor = car && car != bestCar ? "pointer" : "";
 });
 
 /* ---- the clockwork ---- */
 
+// every car, yours too
+const allCars = () => (freemode.player ? [...town.cars, freemode.player] : town.cars);
+
 // one step of the town: always 1/60 second, however fast the screen is
 const STEP = 1 / 60;
 function step() {
+  town.extra = freemode.player; // so the others see you, and stop for you
   town.update();
+  if (freemode.player) {
+    const you = freemode.player;
+    freemode.update(town.cars, town.outdoors, town.signs);
+    if (you.damaged && !you.told) {
+      you.told = true;
+      toast(you.hitPerson ? "You hit somebody! R: a new car" : "Crash! R: a new car");
+    }
+  }
   for (const car of [...town.cars]) {
     // crashed or hopelessly stuck: a moment to see what happened, then a new trip somewhere else
     if (car.downtime < 150 && car.still < 3600) continue;
     town.remove(car);
-    const fresh = town.add(car.color, car.info, car.truck);
+    const fresh = town.add(car.color, car.info, car.truck, car.bus);
     if (car == bestCar) bestCar = fresh || randomOf(town.cars);
   }
   world.people = town.people;
-  world.cars = town.cars;
+  world.cars = allCars();
   world.bestCar = bestCar;
 }
 
 /* A 144 Hz screen draws more often than the town steps, so cars are drawn part of the way between
    their last two places. `t` is how far; returns a function that puts everything back. */
 const PLACE = ["x", "y", "angle", "heading"];
-const movers = () => [...town.cars, ...town.cars.filter((c) => c.trailer).map((c) => c.trailer), ...town.people];
+const movers = () => [...allCars(), ...town.cars.filter((c) => c.trailer).map((c) => c.trailer), ...town.people];
 const placeOf = ({ x, y, angle, heading }) => ({ x, y, angle, heading });
 function between(t) {
   const moved = movers().filter((o) => o.was);
@@ -168,19 +355,30 @@ function animate(time) {
     step();
     drawFrame(time, seconds);
   } else {
-    for (behind += seconds; behind >= STEP; behind -= STEP) {
+    // a slow computer can't do all the steps: then the town goes a bit slower instead of the
+    // screen freezing up, trying to catch up (at most 4 steps a frame: 15 frames a second)
+    behind = Math.min(behind + seconds, STEP * 4);
+    for (; behind >= STEP; behind -= STEP) {
       for (const o of movers()) o.was = placeOf(o);
       world.tickLights();
       step();
     }
     daylight.update(seconds);
     scenery.update(seconds);
+    weather.update(seconds);
     const putBack = between(behind / STEP);
     drawFrame(time, seconds);
     putBack();
   }
   if (!document.body.classList.contains("ready")) document.body.classList.add("ready");
-  measure(time, performance.now() - began);
+  const work = performance.now() - began;
+  measure(time, work);
+  const lower = settings.measure(time, work);
+  if (lower) {
+    applyGraphics();
+    panel.refresh();
+    toast(`Graphics set to ${lower} to keep it smooth (Settings)`);
+  }
 }
 
 function drawFrame(time, seconds) {
@@ -191,14 +389,33 @@ function drawFrame(time, seconds) {
   const left = Math.exp(-seconds * 6);
   glide.x *= left;
   glide.y *= left;
-  viewport.offset.x = -bestCar.x - glide.x;
-  viewport.offset.y = -bestCar.y - glide.y;
+  if (freemode.free) {
+    // the keys move the view, as fast as the screen is wide
+    const pan = 900 * seconds * viewport.zoom;
+    if (!freemode.driving) {
+      if (["w", "z", "arrowup"].some((k) => panKeys.has(k))) freemode.eye.y -= pan;
+      if (["s", "arrowdown"].some((k) => panKeys.has(k))) freemode.eye.y += pan;
+      if (["a", "q", "arrowleft"].some((k) => panKeys.has(k))) freemode.eye.x -= pan;
+      if (["d", "arrowright"].some((k) => panKeys.has(k))) freemode.eye.x += pan;
+    }
+    viewport.offset.x = -freemode.eye.x;
+    viewport.offset.y = -freemode.eye.y;
+  } else {
+    viewport.offset.x = -bestCar.x - glide.x;
+    viewport.offset.y = -bestCar.y - glide.y;
+  }
   const viewPoint = scale(viewport.getOffset(), -1);
   viewport.reset();
   if (OLD) world.draw(carCtx, viewPoint, false);
-  else renderer.draw(carCtx, viewport, { cars: town.cars, people: town.people, bestCar, dpr: viewport.dpr });
-  miniMap.update(viewPoint, town.cars, bestCar.color, bestCar.truck ? bestCar.nav.path().map((i) => roadMap.points[i]) : null, town.depots);
-  if (bigMap) bigMap.draw(town.cars, bestCar);
+  else renderer.draw(carCtx, viewport, { cars: allCars(), people: town.people, bestCar, dpr: viewport.dpr, railway: town.railway });
+  if (!OLD) {
+    const css = { w: carCanvas.width / viewport.dpr, h: carCanvas.height / viewport.dpr };
+    weather.draw(carCtx, css.w, css.h, viewport.dpr, seconds, viewport.zoom, settings.preset.rain);
+    sound.update(seconds, { eye: viewPoint, zoom: viewport.zoom, width: css.w * viewport.zoom, cars: allCars(), rain: weather.amount.rain, day: 1 - daylight.dark });
+    if (profile) profile.update(bestCar, time);
+  }
+  miniMap.update(viewPoint, allCars(), bestCar.color, bestCar.truck || bestCar.bus ? bestCar.nav.path().map((i) => roadMap.points[i]) : null, town.depots);
+  if (bigMap) bigMap.draw(allCars(), bestCar);
   if (!(bestCar instanceof Person)) {
     dashboard.car = bestCar;
     dashboard.update(seconds);

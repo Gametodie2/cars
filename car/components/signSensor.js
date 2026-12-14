@@ -132,7 +132,7 @@ class SignSensor {
       }
     }
     // 120 is for cars: a truck keeps to 70 there
-    if (this.limitHit) this.limit = car.truck ? Math.min(70, this.limitHit.limit) : this.limitHit.limit;
+    if (this.limitHit) this.limit = car.truck || car.bus ? Math.min(70, this.limitHit.limit) : this.limitHit.limit;
   }
 
   /* people on (or about to step onto) the road in front of it: how far ahead they are */

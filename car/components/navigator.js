@@ -2,7 +2,7 @@
    car's rays (as if there were a fence). It only decides WHERE to go: steering, braking and
    stopping stay up to the neural network. Dead ends are left out. */
 class RoadMap {
-  constructor(graph, { motorways = [], ramps = [], bridges = [], yards = [], wides = [], oneWay = [], motorwayEnds = [] } = {}) {
+  constructor(graph, { motorways = [], ramps = [], bridges = [], yards = [], wides = [], oneWay = [], motorwayEnds = [], closed = CLOSED, roundabouts = [] } = {}) {
     const keys = (list) => new Set(list.map(([a, b]) => RoadMap.key(a, b)));
     this.motorway = keys(motorways);
     this.ramps = keys(ramps);
@@ -19,7 +19,7 @@ class RoadMap {
       .filter((e) => e[0] != e[1] && !seen.has(e.join()) && seen.add(e.join()));
     this.arms = RoadMap.#links(edges); // every road, dead ends too: what is at each point
     // two roads that overlap without being connected, and two corners too tight for two cars: closed
-    edges = edges.filter((e) => !e.some((i) => CLOSED.some((c) => distance(c, this.points[i]) < 20)));
+    edges = edges.filter((e) => !e.some((i) => closed.some((c) => distance(c, this.points[i]) < 20)));
     for (let before = -1; before != edges.length; ) {
       before = edges.length;
       const degree = {};
@@ -37,6 +37,8 @@ class RoadMap {
     }
     const onlyOneWay = (i) => (ins[i] || []).length + (outs[i] || []).length == this.arms.get(i).length;
     this.merges = new Set(Object.keys(ins).map(Number).filter((i) => ins[i].length > 1 && onlyOneWay(i)));
+    // where you drive onto a roundabout: the cars already on it go first
+    this.entries = new Set(roundabouts.flatMap((r) => r.entries));
     this.free = new Set([...motorwayEnds, ...Object.keys(outs).map(Number).filter((i) => outs[i].length > 1 && onlyOneWay(i))]);
   }
 
@@ -121,6 +123,7 @@ class RoadMap {
   }
 }
 const LANE_OFFSET = 25;
+// in the hand-made town: two roads that overlap without being connected, and two corners too tight
 const CLOSED = [{ x: 1355, y: 6352 }, { x: 1340, y: 6133 }, { x: 1713, y: 5200 }, { x: 1254, y: 2246 }];
 
 class Navigator {
@@ -196,7 +199,15 @@ class Navigator {
     const pieces = new Map();
     const lanes = this.#lanes();
     const wide = (i) => i >= 0 && i < route.length - 1 && map.wide.has(RoadMap.key(route[i], route[i + 1])) && lanes[i] == 1;
-    for (const i of [...route.keys()].slice(0, -1).sort((x, y) => Math.abs(x - this.at) - Math.abs(y - this.at))) {
+    // the road ahead, and a bit of the road behind: but nothing that touches the road ahead again, or a
+    // junction it comes back to would have a way open that it isn't going to take
+    const later = new Set(route.slice(this.at + 1));
+    const behind = [];
+    for (let i = this.at - 1, d = 0; i >= 0 && d < 300; d += map.length(route[i], route[i + 1]), i--) {
+      if (i < this.at - 1 && (later.has(route[i]) || later.has(route[i + 1]))) break;
+      behind.push(i);
+    }
+    for (const i of [...[...route.keys()].slice(this.at, -1), ...behind]) {
       const key = RoadMap.key(route[i], route[i + 1]);
       if (pieces.has(key)) continue;
       // in the left lane the car drives as on an ordinary road: the right lane is out of bounds
@@ -296,7 +307,7 @@ class Navigator {
     const half = map.length(route[i], route[i + 1]) / 2;
     const on = route[this.at + 1];
     const along = dot(subtract(car, map.points[route[this.at]]), map.heading(route[this.at], on));
-    let away = half + Navigator.BAY - along;
+    let away = half + (this.delivery.bay ?? Navigator.BAY) - along;
     for (let k = this.at; k < i; k++) away += map.length(route[k], route[k + 1]);
     return away;
   }

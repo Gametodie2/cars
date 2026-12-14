@@ -11,18 +11,22 @@ class Polygon {
     return new Polygon(info.points.map((i) => new Point(i.x, i.y)));
   }
 
+  // the outline of all of them together. Two shapes whose boxes don't overlap can't cut each other
+  // and can't hold each other's edges, so those pairs are skipped: same result, far less work
   static union(polys) {
-    Polygon.multiBreak(polys);
+    const boxes = polys.map((p) => Polygon.#box(p.points));
+    Polygon.multiBreak(polys, boxes);
     const keptSegments = [];
     for (let i = 0; i < polys.length; i++) {
       for (const seg of polys[i].segments) {
         let keep = true;
+        const m = average(seg.p1, seg.p2);
         for (let j = 0; j < polys.length; j++) {
-          if (i != j) {
-            if (polys[j].containsSegment(seg)) {
-              keep = false;
-              break;
-            }
+          const b = boxes[j];
+          if (i == j || m.x < b.x0 || m.x > b.x1 || m.y < b.y0 || m.y > b.y1) continue;
+          if (polys[j].containsPoint(m)) {
+            keep = false;
+            break;
           }
         }
         if (keep) {
@@ -33,10 +37,29 @@ class Polygon {
     return keptSegments;
   }
 
-  static multiBreak(polys) {
-    for (let i = 0; i < polys.length - 1; i++) {
-      for (let j = i + 1; j < polys.length; j++) {
-        Polygon.break(polys[i], polys[j]);
+  static #box(points) {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const { x, y } of points) {
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    return { x0: x0 - 1, y0: y0 - 1, x1: x1 + 1, y1: y1 + 1 };
+  }
+
+  static multiBreak(polys, boxes = polys.map((p) => Polygon.#box(p.points))) {
+    // sorted by left edge: once a box starts right of this one's right edge, so do all after it
+    const order = polys.map((_, i) => i).sort((a, b) => boxes[a].x0 - boxes[b].x0);
+    for (let n = 0; n < order.length - 1; n++) {
+      const i = order[n];
+      const a = boxes[i];
+      for (let k = n + 1; k < order.length; k++) {
+        const j = order[k];
+        const b = boxes[j];
+        if (b.x0 > a.x1) break;
+        if (b.y0 > a.y1 || b.y1 < a.y0) continue;
+        Polygon.break(polys[Math.min(i, j)], polys[Math.max(i, j)]);
       }
     }
   }

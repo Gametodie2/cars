@@ -27,6 +27,25 @@ class MiniMap {
     for (const p of scenery.river) this.river.lineTo(p.x, p.y);
   }
 
+  // the railway: grey, with white dashes
+  addRails(points) {
+    this.rails = new Path2D();
+    points.forEach(([x, y], i) => (i ? this.rails.lineTo(x, y) : this.rails.moveTo(x, y)));
+  }
+
+  drawRails(ctx, px = 1) {
+    if (!this.rails) return;
+    ctx.lineCap = "butt";
+    ctx.lineWidth = Math.max(70, 5 * px);
+    ctx.strokeStyle = "#7d7f84";
+    ctx.stroke(this.rails);
+    ctx.lineWidth = Math.max(30, 2 * px);
+    ctx.strokeStyle = "#fff";
+    ctx.setLineDash([Math.max(90, 8 * px), Math.max(90, 8 * px)]);
+    ctx.stroke(this.rails);
+    ctx.setLineDash([]);
+  }
+
   update(viewPoint, cars = [], color = "blue", way = null, depots = []) {
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.clearRect(0, 0, this.size, this.size);
@@ -45,6 +64,7 @@ class MiniMap {
       this.ctx.lineWidth = 120;
       this.ctx.stroke(this.river);
     }
+    this.drawRails(this.ctx, 1 / scaler);
     this.ctx.lineWidth = 3 / scaler;
     this.ctx.strokeStyle = "white";
     this.ctx.lineCap = "round";

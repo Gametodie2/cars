@@ -6,7 +6,7 @@ class Route {
      up to and including both ends of the piece of road p-q. Dijkstra over pieces of road with a
      direction instead of over points, because you can't turn round on the spot: which way you may
      leave a junction depends on where you came from. */
-  static shortest(map, a, b, { p, q }) {
+  static shortest(map, a, b, { p, q, exact = false }) {
     const yard = new Set(); // you may drive into this one yard, not through the others
     const grow = (i) => {
       for (const n of map.arms.get(i) || []) {
@@ -27,7 +27,7 @@ class Route {
       const [cost, key] = todo.pop();
       const here = best.get(key);
       if (cost > here.cost) continue; // an old one: a shorter way turned up since
-      if (here.from && ((here.a == p && here.b == q) || (here.a == q && here.b == p))) {
+      if (here.from && ((here.a == p && here.b == q) || (!exact && here.a == q && here.b == p))) {
         const way = [];
         for (let k = key; best.get(k).from; k = best.get(k).from) way.unshift(best.get(k).b);
         return { way, length: cost };

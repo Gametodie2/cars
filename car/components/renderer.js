@@ -15,9 +15,15 @@ class TownRenderer {
     this.roads = world.envelopes.map((e) => boxed({ points: e.poly.points }, e.poly.points));
     const ordinary = TownRenderer.ordinaryRoads(world); // (the motorway is drawn on its own: motorway.js)
     this.motorway = new MotorwayRenderer(world);
+    this.buses = new BusRenderer();
+    this.rails = new RailRenderer(TownRenderer.#raised);
+    this.stops = (world.busLines || []).flatMap((l) => l.stops).filter((s, i, all) => all.indexOf(s) == i);
     this.trucks = new TruckRenderer(world.depots || [], TownRenderer.#raised);
     this.lanes = TownRenderer.#without(ordinary, world, world.oneWay, world.wides).map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
     this.downtown = new Downtown(world);
+    this.islands = world.roundabouts || [];
+    // what the graphics settings switch off on slower computers (settings.js)
+    this.quality = { shadows: true, detail: 2, windows: true, sky: true };
     this.borders = world.roadBorders.map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
     this.markings = world.markings
       .filter((m) => !(m instanceof Start))
@@ -153,7 +159,10 @@ class TownRenderer {
 
   static lampsOf(world) {
     return TownRenderer.lampPosts(world, TownRenderer.ordinaryRoads(world)).filter(
-      (l) => !(world.depots || []).some((d) => distance(l, d.door) < 330) && !(world.tunnels || []).some((t) => t.covers(l, 25))
+      (l) =>
+        !(world.depots || []).some((d) => distance(l, d.door) < 330) &&
+        !(world.tunnels || []).some((t) => t.covers(l, 25)) &&
+        !(world.railway ? world.railway.points : []).some(([x, y]) => Math.hypot(x - l.x, y - l.y) < 90)
     );
   }
 
@@ -182,7 +191,7 @@ class TownRenderer {
   /* ---- every frame ---- */
 
   // ctx is already set up by the viewport: 1 unit = 1 px of the world
-  draw(ctx, viewport, { cars, people, bestCar, dpr }) {
+  draw(ctx, viewport, { cars, people, bestCar, dpr, railway }) {
     const { zoom } = viewport;
     const eye = scale(viewport.getOffset(), -1);
     const w = (ctx.canvas.width / dpr / 2) * zoom;
@@ -199,7 +208,7 @@ class TownRenderer {
       markings: this.markings.filter((m) => seen(m, 60)).map((m) => m.marking),
       lamps: this.lamps.filter((l) => near(l, 260)),
       cars: cars.filter((c) => near(c, 350)),
-      people: people.filter((p) => near(p, 30)),
+      people: people.filter((p) => !p.inside && near(p, 30)),
     };
 
     this.#drawGround(ctx);
@@ -207,30 +216,36 @@ class TownRenderer {
     this.downtown.drawGround(ctx, near);
     this.scenery.drawBridges(ctx, near);
     this.trucks.drawYards(ctx, near);
+    if (railway) this.rails.drawTracks(ctx, railway, seen);
     this.#drawRoads(ctx, seen);
+    this.#drawIslands(ctx, near);
     this.motorway.draw(ctx);
+    if (railway) this.rails.drawCrossings(ctx, railway, near);
     this.trucks.drawBays(ctx, near);
     this.tunnels.look(bestCar);
     this.tunnels.drawInside(ctx, near, (c) => this.#glow(c));
-    if (bestCar.truck) this.trucks.drawRoute(ctx, bestCar);
+    if (bestCar.truck || bestCar.bus) this.trucks.drawRoute(ctx, bestCar);
     for (const m of visible.markings) m.draw(ctx);
     this.#drawShadows(ctx, visible);
     this.tunnels.drawShadows(ctx, near, this.daylight.shadow);
     for (const p of visible.people) p.draw(ctx);
     this.#drawSenses(ctx, bestCar);
     for (const c of visible.cars) if (!c.above) this.#drawCar(ctx, c);
+    if (railway) this.rails.drawTrains(ctx, railway, near);
     this.motorway.drawBridges(ctx, near);
     for (const c of visible.cars) if (c.above) this.#drawCar(ctx, c);
-    for (const m of visible.markings) if (m instanceof HangingLight) m.drawAbove(ctx);
+    for (const m of visible.markings) if (m.drawAbove) m.drawAbove(ctx);
     for (const c of visible.cars) if (c.truck) this.trucks.drawBusy(ctx, c);
+    this.buses.drawStops(ctx, this.stops, near);
     this.trucks.drawDepots(ctx, near, eye);
+    if (railway) this.rails.drawStations(ctx, railway, near, eye);
     this.#drawLampPosts(ctx, visible.lamps, eye);
     this.tunnels.drawHills(ctx, near, eye);
     for (const i of items) {
       if (i.house) this.#drawHouse(ctx, i, eye);
       else this.#drawTree(ctx, i, eye);
     }
-    this.scenery.drawSky(ctx, this.daylight, near);
+    if (this.quality.sky) this.scenery.drawSky(ctx, this.daylight, near);
     this.#drawLight(ctx, visible, eye, zoom, dpr);
   }
 
@@ -317,6 +332,30 @@ class TownRenderer {
     this.downtown.drawLines(ctx);
   }
 
+  // the middle of a roundabout: a kerb, grass and a ring of flowers
+  #drawIslands(ctx, near) {
+    for (const { x, y, r } of this.islands) {
+      if (!near({ x, y }, r + 60)) continue;
+      const disc = (radius, color) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, 7);
+        ctx.fill();
+      };
+      disc(r - 50, "#a39e92");
+      disc(r - 58, "#cfc9bb");
+      disc(r - 72, "#77b35a");
+      for (let k = 0; k < 28; k++) {
+        const a = (k / 28) * Math.PI * 2;
+        const color = ["#f25f5c", "#ffe066", "#f7a8d8", "#ffffff"][k % 4];
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(a) * (r - 92), y + Math.sin(a) * (r - 92), 5, 0, 7);
+        ctx.fill();
+      }
+    }
+  }
+
   /* ---- shadows ---- */
 
   static #hull(points) {
@@ -353,7 +392,7 @@ class TownRenderer {
 
   #drawShadows(ctx, { items, cars, people }) {
     const { shadow } = this.daylight;
-    if (shadow.alpha < 0.02) return;
+    if (shadow.alpha < 0.02 || !this.quality.shadows) return;
     const color = `rgba(16, 22, 48, ${shadow.alpha})`;
     ctx.fillStyle = color;
     ctx.beginPath(); // all in one path, so overlapping shadows don't get darker
@@ -363,7 +402,7 @@ class TownRenderer {
       const cos = Math.cos(c.angle);
       const pts = [];
       for (const up of [0, 22]) {
-        for (const [x, y] of c.truck instanceof Car ? [[-15, -36], [15, -36], [15, 36], [-15, 36]] : [[-13, -24], [13, -24], [13, 24], [-13, 24]]) {
+        for (const [x, y] of c.truck instanceof Car ? [[-15, -36], [15, -36], [15, 36], [-15, 36]] : c.bus ? [[-15, -28], [15, -28], [15, 24], [-15, 24]] : [[-13, -24], [13, -24], [13, 24], [-13, 24]]) {
           pts.push({ x: c.x + x * cos + y * sin + shadow.x * up, y: c.y - x * sin + y * cos + shadow.y * up });
         }
       }
@@ -429,6 +468,7 @@ class TownRenderer {
 
   #drawCar(ctx, car) {
     if (car.truck) this.trucks.drawTruck(ctx, car);
+    if (car.bus) this.buses.drawBus(ctx, car);
     const picture = this.#carPicture(car.damaged ? null : car.color);
     if (!picture) return;
     const w = car.width / 2;
@@ -445,17 +485,17 @@ class TownRenderer {
     ctx.save();
     ctx.translate(car.x, car.y);
     ctx.rotate(-car.angle);
-    if (!car.truck) ctx.drawImage(picture, -w, -h, w * 2, h * 2);
+    if (!car.truck && !car.bus) ctx.drawImage(picture, -w, -h, w * 2, h * 2);
     for (const s of [-1, 1]) {
-      if (car.offGas > 5 && !car.truck) lamp(s * (w - 7), h - 2, "255, 42, 42", 15);
+      if (car.offGas > 5 && !car.trailer) lamp(s * (w - 7), h - 2, "255, 42, 42", 15);
       if (this.daylight.dark > 0.3 && !car.damaged) lamp(s * (w - 7), -h + 4, "255, 244, 214", 10);
     }
     if (car.signal && Car.blink()) {
       const x = car.signal == "left" ? -w + 4 : w - 4;
-      for (const y of car.truck ? [-h + 5] : [-h + 5, h - 5]) lamp(x, y, "255, 170, 0", 15);
+      for (const y of car.trailer ? [-h + 5] : [-h + 5, h - 5]) lamp(x, y, "255, 170, 0", 15);
     }
     ctx.restore();
-    if (!car.truck) return;
+    if (!car.trailer) return;
     ctx.save();
     ctx.translate(car.trailer.x, car.trailer.y);
     ctx.rotate(-car.trailer.angle);
@@ -499,7 +539,9 @@ class TownRenderer {
 
   #drawTree(ctx, t, eye) {
     const top = TownRenderer.#raised(t.center, eye, t.height);
-    t.levels.forEach((level) => {
+    const few = this.quality.detail < 2;
+    t.levels.forEach((level, i) => {
+      if (few && i % 2 && i != t.levels.length - 1) return; // fewer layers: looks nearly the same
       const x = lerp(t.center.x, top.x, level.k);
       const y = lerp(t.center.y, top.y, level.k);
       ctx.translate(x, y);
@@ -566,6 +608,7 @@ class TownRenderer {
       ctx.fill();
       ctx.stroke();
       wall.windows = TownRenderer.#windows(b, wall);
+      if (!this.quality.detail) continue;
       ctx.fillStyle = b.glass || "#5c7386";
       ctx.strokeStyle = b.tower ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.75)";
       ctx.lineWidth = b.tower ? 1 : 2;
@@ -585,6 +628,7 @@ class TownRenderer {
       ctx.fill();
       ctx.stroke();
       // rows of tiles
+      if (!this.quality.detail) continue;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let t = 0.2; t < 0.95; t += 0.2) {
@@ -640,7 +684,7 @@ class TownRenderer {
   #drawLight(ctx, visible, eye, zoom, dpr) {
     const { tint, dark } = this.daylight;
     if (Math.min(...tint) > 250) return;
-    const SMALL = 3;
+    const SMALL = this.quality.light || 3; // (bigger: a smaller picture, for slower computers)
     const w = Math.ceil(ctx.canvas.width / dpr / SMALL);
     const h = Math.ceil(ctx.canvas.height / dpr / SMALL);
     const map = this.lightMap;
@@ -700,7 +744,7 @@ class TownRenderer {
     ctx.fillStyle = "#ffd27a";
     ctx.beginPath();
     items.forEach((b, n) => {
-      if (!b.house) return;
+      if (!b.house || !this.quality.windows) return;
       // a house or tree closer by may stand in front of a window
       const M = 170;
       const others = items.slice(n + 1).filter((o) => o.x0 < b.x1 + M && o.x1 > b.x0 - M && o.y0 < b.y1 + M && o.y1 > b.y0 - M);

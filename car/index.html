@@ -14,14 +14,61 @@
       <button onclick="save()">💾</button>
       <button onclick="discard()">🗑️</button>
     </div> -->
-    <div id="viewButtons">
+    <div id="viewButtons" role="toolbar" aria-label="View">
       <button id="dayNight" title="Day or night (key N)">Day / night</button>
+      <button id="weatherButton" title="Weather: changing, clear, rain or fog">Weather</button>
+      <button id="soundButton" title="Sound of the town (key V)" aria-pressed="false">Sound off</button>
+      <button id="driveButton" title="Drive a car yourself: W A S D or the arrow keys (key C)" aria-pressed="false">Drive</button>
+      <button id="freeButton" title="Free camera: drag to look around, wheel to zoom (key F)" aria-pressed="false">Free camera</button>
+      <button id="openSettings" title="Graphics and town">Settings</button>
     </div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <dialog id="settings" aria-labelledby="settingsTitle">
+      <div class="head">
+        <h2 id="settingsTitle">Settings</h2>
+        <button class="close" aria-label="Close the settings">✕</button>
+      </div>
+      <fieldset>
+        <legend>Graphics <span id="graphicsNow"></span></legend>
+        <label><input type="radio" name="graphics" value="auto" /> Auto <small>lowers itself when it gets slow</small></label>
+        <label><input type="radio" name="graphics" value="high" /> High</label>
+        <label><input type="radio" name="graphics" value="medium" /> Medium <small>simpler trees and lights, fewer people</small></label>
+        <label><input type="radio" name="graphics" value="low" /> Low <small>for slower computers: no shadows, fewer cars and people</small></label>
+      </fieldset>
+      <fieldset>
+        <legend><label for="weatherPick">Weather</label></legend>
+        <select id="weatherPick">
+          <option value="changing">Changing</option>
+          <option value="clear">Clear</option>
+          <option value="rain">Rain</option>
+          <option value="fog">Fog</option>
+        </select>
+        <small>Rain: the brakes grip less. Rain and fog: everybody drives a bit slower.</small>
+      </fieldset>
+      <fieldset>
+        <legend>Town</legend>
+        <form id="seedForm">
+          <label for="seedInput">Seed</label>
+          <input id="seedInput" inputmode="numeric" pattern="[0-9]*" autocomplete="off" />
+          <button type="submit">Go</button>
+        </form>
+        <div class="row">
+          <button id="newTown" type="button">New town</button>
+          <button id="copyLink" type="button">Copy link to this town</button>
+        </div>
+        <small>Every visit makes a new town. The same seed always makes the same one. <a href="?classic">The hand-made town</a></small>
+      </fieldset>
+      <p class="keys"><b>Keys</b> C drive · W A S D or arrows steer · R new car · F free camera · N day/night · V sound · M map · B brain · I card</p>
+    </dialog>
     <div id="stats" hidden></div>
     <section id="brain" aria-label="The car's neural network">
       <button title="Show or hide the neural network (key B)"><span>The car's brain</span></button>
       <canvas></canvas>
       <p></p>
+    </section>
+    <section id="profile" aria-label="Who you follow">
+      <button class="hide" title="Show or hide the card (key I)"><canvas width="52" height="52"></canvas><span><h2></h2><span class="about"></span></span></button>
+      <dl></dl>
     </section>
     <canvas id="networkCanvas"></canvas>
     <canvas id="miniMapCanvas"></canvas>
@@ -65,6 +112,7 @@
     <script src="./world/js/math/osm.js"></script>
 
     <script src="./world/saves/city.world"></script>
+    <script src="./components/cityGen.js"></script>
     <script src="./saves/city.car"></script>
 
     <script src="./saves/walker.js"></script>
@@ -88,11 +136,18 @@
     <script src="./components/daylight.js"></script>
     <script src="./components/tunnels.js"></script>
     <script src="./components/brainPanel.js"></script>
+    <script src="./components/profileCard.js"></script>
+    <script src="./components/settings.js"></script>
+    <script src="./components/weather.js"></script>
+    <script src="./components/sound.js"></script>
+    <script src="./components/freemode.js"></script>
     <script src="./components/scenery.js"></script>
     <script src="./components/sceneryRenderer.js"></script>
     <script src="./components/bigMap.js"></script>
     <script src="./components/motorway.js"></script>
     <script src="./components/downtown.js"></script>
+    <script src="./components/buses.js"></script>
+    <script src="./components/rails.js"></script>
     <script src="./components/renderer.js"></script>
 
     <script src="main.js"></script>

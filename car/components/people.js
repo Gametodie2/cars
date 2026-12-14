@@ -5,6 +5,57 @@
           something in the way on the left, or on the right (posts, signs, other people)
      out: turn left, turn right, walk */
 
+/* Who somebody is: a name, an age, a job, a mood. Children walk with a parent, older people take
+   their time, someone in a hurry walks faster. Only for show and for the speed they walk at: the
+   brain that steers them is the same for everybody. */
+class Citizens {
+  static FIRST = {
+    f: ["Emma", "Olivia", "Lotte", "Nora", "Mila", "Sofia", "Julie", "Hanna", "Anna", "Lina", "Fatima", "Yasmine", "Marie", "Elena", "Chloé", "Amira", "Ines", "Zoë", "Lucía", "Mei", "Sara", "Noor", "Eva", "Ruth", "Ingrid", "Martha", "Rosa", "Agnes"],
+    m: ["Noah", "Liam", "Lucas", "Arthur", "Jules", "Louis", "Finn", "Adam", "Mohamed", "Elias", "Victor", "Milan", "Daan", "Omar", "Mateo", "Hugo", "Wei", "Kofi", "Ravi", "Tom", "Pieter", "Jan", "Willem", "Karel", "Frans", "Georges", "Bram", "Sem"],
+  };
+  static LAST = ["Peeters", "Janssens", "De Smet", "Maes", "Jacobs", "Mertens", "Willems", "Claes", "Wouters", "Goossens", "De Vries", "Bakker", "Visser", "Smit", "Martin", "Dubois", "Lambert", "El Amrani", "Yilmaz", "Nowak", "Rossi", "García", "Chen", "Okafor", "Novak", "Hansen", "Silva", "Kowalski"];
+  static JOBS = ["Nurse", "Teacher", "Baker", "Electrician", "Software developer", "Bus driver", "Architect", "Cashier", "Plumber", "Accountant", "Doctor", "Chef", "Student nurse", "Hairdresser", "Police officer", "Graphic designer", "Mechanic", "Postal worker", "Lawyer", "Florist", "Carpenter", "Pharmacist", "Journalist", "Gardener"];
+  static PLACES = {
+    child: ["school", "the playground", "the swimming pool", "Grandma's house"],
+    teen: ["school", "the skate park", "a friend's house", "the cinema", "football practice", "the library"],
+    adult: ["work", "the supermarket", "the bakery", "the gym", "a friend's house", "the pharmacy", "the café", "the post office", "the hairdresser", "the bank"],
+    senior: ["the bakery", "the market", "the pharmacy", "the library", "the doctor", "the church", "a grandchild's house", "the café"],
+  };
+  static MOODS = [
+    { mood: "Relaxed", pace: 1 },
+    { mood: "Cheerful", pace: 1.05 },
+    { mood: "In a hurry", pace: 1.3 },
+    { mood: "Tired", pace: 0.85 },
+    { mood: "On the phone", pace: 0.9 },
+    { mood: "Daydreaming", pace: 0.92 },
+  ];
+
+  static pick(list) {
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
+  // `group`: child, teen, adult or senior; null: any
+  static make(group = null, last = null) {
+    const r = Math.random();
+    group ||= r < 0.12 ? "teen" : r < 0.78 ? "adult" : "senior";
+    const gender = Math.random() < 0.5 ? "f" : "m";
+    const age = { child: [4, 11], teen: [12, 17], adult: [18, 64], senior: [65, 91] }[group];
+    const years = age[0] + Math.floor(Math.random() * (age[1] - age[0] + 1));
+    const job = group == "child" ? (years < 6 ? "Kindergarten" : "Primary school pupil") : group == "teen" ? "Secondary school student" : group == "senior" ? "Retired" : Citizens.pick(Citizens.JOBS);
+    const { mood, pace } = group == "child" ? { mood: Citizens.pick(["Curious", "Cheerful", "Sleepy"]), pace: 1 } : Citizens.pick(Citizens.MOODS);
+    const jogger = (group == "adult" || group == "teen") && Math.random() < 0.06;
+    // how fast they walk, in km/h
+    const kmh = jogger ? 8.5 + Math.random() * 2 : { child: 3.8, teen: 5.2, adult: 5, senior: 3.6 }[group] * pace * (0.9 + Math.random() * 0.2);
+    return {
+      first: Citizens.pick(Citizens.FIRST[gender]),
+      last: last || Citizens.pick(Citizens.LAST),
+      gender, group, age: years, job, kmh,
+      mood: jogger ? "Out for a run" : mood,
+      jogger,
+    };
+  }
+}
+
 // the edge of every block of houses, as a closed line you can walk along
 class Footpath {
   static OUT = 14; // from the edge of the road
@@ -137,6 +188,7 @@ class Footpaths {
   }
 
   constructor(world) {
+    this.world = world;
     this.motorway = [...(world.motorways || []), ...(world.ramps || []), ...(world.bridges || [])].map(([a, b]) => new Segment(world.graph.points[a], world.graph.points[b]));
     this.paths = Footpath.all(world);
     this.doors = []; // { path, s, kerb, other: the one on the other side }
@@ -152,6 +204,30 @@ class Footpaths {
       ends[1].other = ends[0];
       this.doors.push(...ends);
     }
+    // the zebra crossings that start from each path
+    this.exits = new Map(this.paths.map((p) => [p, this.doors.filter((d) => d.path == p)]));
+  }
+
+  // the zebra crossings to take to get from one path to another (fewest crossings), or null
+  way(from, to) {
+    if (from == to) return [];
+    const came = new Map([[from, null]]);
+    const todo = [from];
+    while (todo.length) {
+      const path = todo.shift();
+      for (const d of this.exits.get(path) || []) {
+        const next = d.other.path;
+        if (came.has(next)) continue;
+        came.set(next, d);
+        if (next == to) {
+          const doors = [];
+          for (let p = to; came.get(p); p = came.get(p).path) doors.unshift(came.get(p));
+          return doors;
+        }
+        todo.push(next);
+      }
+    }
+    return null;
   }
 }
 
@@ -169,7 +245,11 @@ class Person {
   static TROUSERS = ["#2f3b55", "#3a3a40", "#6b5b4b", "#4a6079", "#7b8087"];
   static STYLES = ["short", "long", "bun", "cap", "bald"];
 
-  constructor(footpaths, brain) {
+  static KMH = 1 / 36; // px per step for 1 km/h, the same scale as the cars' speedometer
+
+  constructor(footpaths, brain, profile = null, leader = null) {
+    this.who = profile || Citizens.make();
+    this.leader = leader; // a child walks with its mum or dad
     this.brain = JSON.parse(JSON.stringify(brain));
     this.footpaths = footpaths;
     const pick = (l) => l[Math.floor(Math.random() * l.length)];
@@ -179,12 +259,20 @@ class Person {
     this.skin = pick(Person.SKIN);
     this.trousers = pick(Person.TROUSERS);
     this.style = pick(Person.STYLES);
-    this.extra = pick(["backpack", "bag", null, null]);
-    this.child = Math.random() < 0.18;
-    this.size = this.child ? 0.4 : 0.52 + Math.random() * 0.06; // to scale: shoulders a third of a car
+    const { group, gender } = this.who;
+    // what they look like goes with who they are
+    if (group == "senior") this.hair = pick(["#9e9e9e", "#bdbdbd", "#e0e0e0", "#757575"]);
+    this.style = gender == "f" ? pick(["long", "long", "bun", "short", "cap"]) : pick(["short", "short", "cap", "bald", group == "senior" ? "bald" : "short"]);
+    this.extra = this.who.jogger ? null : group == "senior" ? pick(["stick", "bag", null]) : group == "child" || group == "teen" ? pick(["backpack", "backpack", null]) : pick(["backpack", "bag", null, null]);
+    if (this.who.jogger) this.color = pick(["#ff5252", "#00e5ff", "#76ff03", "#ffea00"]);
+    this.child = group == "child";
+    this.size = { child: 0.36, teen: 0.47, adult: 0.52, senior: 0.5 }[group] + Math.random() * 0.05; // to scale: shoulders a third of a car
     this.stride = 0; // 0 standing still .. 1 walking, for the drawing
     this.look = Math.random() * 9;
-    this.pace = 0.55 + Math.random() * 0.35; // everybody their own speed
+    this.pace = this.who.kmh * Person.KMH;
+    this.trip = null; // { path, s, place, doors: the crossings still to take }
+    this.inside = 0; // steps left in a shop, at work...
+    this.walked = 0; // steps on this trip
     this.way = Math.random() < 0.5 ? 1 : -1;
     // near a crossing, so there is something to see
     const door = pick(footpaths.doors);
@@ -246,12 +334,21 @@ class Person {
     if (this.state == "path") for (const p of this.footpaths.near(this)) feel(p, p.r);
     // people who come towards you or stand still, not those who walk along with you; and once you are
     // crossing you just go on
-    if (this.state == "path") for (const p of people) if (p != this && (!p.walking || Math.cos(p.heading - this.heading) < 0.3)) feel(p, 5);
+    if (this.state == "path") for (const p of people) if (p != this && !p.inside && p.leader != this && (!p.walking || Math.cos(p.heading - this.heading) < 0.3)) feel(p, 5);
     if (this.state != "path") for (const c of cars) if (Math.abs(c.speed) < 0.1) feel(c, 18);
     return ahead;
   }
 
   update(cars, people = []) {
+    if (this.leader) return this.#follow();
+    if (this.inside > 0) {
+      // in a shop, at work...: then out again, for the next trip
+      if (--this.inside == 0) this.#plan();
+      this.walking = false;
+      return;
+    }
+    if (this.trip) this.walked++;
+    if (this.trip && this.walked > 60 * 240) this.#plan(); // lost the way: somewhere else then
     const goal = (this.goal = this.#target());
     this.sees = [];
     const turn = Math.atan2(goal.y - this.y, goal.x - this.x) - this.heading;
@@ -266,9 +363,103 @@ class Person {
     if (walk) {
       this.x += Math.cos(this.heading) * this.pace;
       this.y += Math.sin(this.heading) * this.pace;
-      this.step += 0.16;
+      this.step += 0.05 + this.pace * 0.55;
     }
     this.#where(goal);
+    this.#arrived();
+  }
+
+  // the place to be, beside or just behind the parent
+  #follow() {
+    const p = this.leader;
+    Object.assign(this, { state: p.state, door: p.door, path: p.path, s: p.s, way: p.way, inside: p.inside, trip: p.trip, visited: p.visited });
+    if (p.inside) return (this.walking = false);
+    const side = this.side || 1;
+    const cos = Math.cos(p.heading);
+    const sin = Math.sin(p.heading);
+    const spot = { x: p.x - cos * 4 - sin * 10 * side, y: p.y - sin * 4 + cos * 10 * side };
+    const dx = spot.x - this.x;
+    const dy = spot.y - this.y;
+    const away = Math.hypot(dx, dy);
+    if (away > 60) return Object.assign(this, spot); // (after the parent went in somewhere)
+    this.walking = away > 1;
+    if (this.walking) {
+      const v = Math.min(away, p.pace * 1.4 + 0.02);
+      this.x += (dx / away) * v;
+      this.y += (dy / away) * v;
+      const turn = Math.atan2(dy, dx) - this.heading;
+      this.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.2;
+      this.step += 0.05 + v * 0.7;
+    } else {
+      const turn = p.heading - this.heading;
+      this.heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.1;
+    }
+  }
+
+  /* ---- where to go ---- */
+
+  // somewhere to go: a place on a path it can walk to, and the crossings on the way
+  plan() {
+    const { footpaths: fp } = this;
+    this.walked = 0;
+    for (let tries = 0; tries < 6; tries++) {
+      const path = Math.random() < 0.25 ? this.path : fp.paths[Math.floor(Math.random() * fp.paths.length)];
+      const doors = fp.way(this.path, path);
+      if (!doors || doors.length > 6) continue;
+      const s = Math.random() * path.length;
+      if (fp.isMotorway(path.at(s))) continue;
+      this.trip = { path, s, doors, place: this.#placeAt(path.at(s)) };
+      this.#headFor();
+      return;
+    }
+    this.trip = null; // nowhere to go: a walk round the block then
+  }
+
+  #plan() {
+    this.plan();
+  }
+
+  // what is there: the park, a bus stop... or one of the usual places for somebody of that age
+  #placeAt(p) {
+    const w = this.footpaths.world;
+    const { centre } = w || {};
+    if (centre && centre.pond && distance(p, centre.pond) < 650 && Math.random() < 0.7) return "the park";
+    if (w && (w.markings || []).some((m) => m.type == "busstop" && distance(m.center, p) < 260)) return "the bus stop";
+    return Math.random() < 0.15 ? "home" : Citizens.pick(Citizens.PLACES[this.who.group]);
+  }
+
+  // which way round the path: the short way to the next crossing, or to where it is going
+  #headFor() {
+    const { trip } = this;
+    if (!trip) return;
+    const goal = trip.doors.length ? trip.doors[0] : trip.path == this.path ? trip : null;
+    if (!goal || goal.path != this.path) return;
+    const { length } = this.path;
+    const ahead = (((goal.s - this.s) % length) + length) % length;
+    this.way = ahead < length / 2 ? 1 : -1;
+    if (trip.doors.length) this.lastDoor = null;
+  }
+
+  // there: inside for a while
+  #arrived() {
+    const { trip } = this;
+    if (!trip || trip.doors.length || this.path != trip.path || this.state != "path") return;
+    const { length } = this.path;
+    const gap = Math.abs(((((trip.s - this.s) % length) + length * 1.5) % length) - length / 2);
+    if (gap > 30) return;
+    this.inside = Math.round(60 * (trip.place == "the park" ? 4 + Math.random() * 6 : 8 + Math.random() * 20));
+    this.visited = trip.place;
+  }
+
+  // what it is doing, in words
+  get doing() {
+    const where = this.trip ? this.trip.place : null;
+    if (this.inside) return this.visited == "the park" ? "Sitting on a bench in the park" : this.visited == "home" ? "At home" : this.visited == "the bus stop" ? "Waiting for the bus" : "At " + this.visited;
+    if (this.state == "kerb") return this.walking ? "Starts to cross" : "Waiting to cross the road";
+    if (this.state == "walks") return "Crossing the road";
+    const to = where == "home" ? " home" : where ? " to " + where : "";
+    if (this.who.jogger) return "Jogging" + to;
+    return where ? "On the way" + to : "Taking a stroll";
   }
 
   #where(goal) {
@@ -282,6 +473,7 @@ class Person {
         if (this.footpaths.isMotorway(next)) {
           this.way = -this.way;
           this.s = before + this.way * 60;
+          if (this.trip) this.trip = null;
           break;
         }
         this.#atDoor(before);
@@ -298,6 +490,7 @@ class Person {
       this.s = other.s;
       this.way = Math.random() < 0.5 ? 1 : -1;
       this.lastDoor = this.door.crossing;
+      this.#headFor();
     }
   }
 
@@ -311,7 +504,10 @@ class Person {
       const passed = this.way > 0 ? gap > 0 && gap <= 2 : gap < 0 && gap >= -2;
       if (!passed || d.crossing == this.lastDoor) continue;
       this.lastDoor = d.crossing;
-      if (distance(this, d.kerb) < 40 && Math.random() < 0.6) {
+      // on a trip: only the crossings on the way; out for a stroll: whichever it feels like
+      const wanted = this.trip ? this.trip.doors[0] == d : Math.random() < 0.6;
+      if (distance(this, d.kerb) < 40 && wanted) {
+        if (this.trip) this.trip.doors.shift();
         this.door = d;
         this.state = "kerb";
       }
@@ -394,6 +590,10 @@ class Person {
       limb(0, side * 8, hand, side * 9.2, 3.8, this.color);
       blob(hand + 1.8, side * 9.2, 2, 2, this.skin);
       if (this.extra == "bag" && side > 0) blob(hand + 1, 12.2, 3.8, 2.2, "#7a4a2a");
+      if (this.extra == "stick" && side > 0) {
+        limb(hand + 2, side * 10, hand + 9 + leg * 3, side * 11.5, 1.8, "#6d4c33");
+        blob(hand + 9 + leg * 3, side * 11.5, 1.6, 1.6, "#3e2a1c");
+      }
     }
     blob(0, 0, 4.8, 8.8, this.color);
     blob(-1.6, 0, 3, 7.4, "rgba(0,0,0,0.12)");

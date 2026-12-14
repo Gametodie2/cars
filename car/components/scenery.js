@@ -117,6 +117,7 @@ class Scenery {
       const { centre } = this.world;
       if (centre && center.x > centre.x0 - 300 && center.x < centre.x1 + 300 && center.y > centre.y0 - 200 && center.y < centre.y1 + 300) continue;
       if (lakes.some((l) => distance(l.center, center) < 1300)) continue;
+      if (this.onRails(center, Math.min(this.room[i], 400) + 60)) continue;
       const r = Math.min(this.room[i], 400);
       const s = hash(i, 9) * 6.28;
       const wave = (a) => 0.8 + 0.1 * Math.sin(2 * a + s) + 0.07 * Math.sin(3 * a + s * 2) + 0.03 * Math.sin(7 * a + s * 3);
@@ -264,7 +265,14 @@ class Scenery {
 
   #free(p, margin) {
     const i = this.#cell(p);
-    return this.room[i] > 0 && !this.wet(p, margin);
+    return this.room[i] > 0 && !this.wet(p, margin) && !this.onRails(p, margin + 40);
+  }
+
+  // on or next to the railway?
+  onRails(p, margin) {
+    const rails = this.world.railway;
+    if (!rails) return false;
+    return rails.points.some(([x, y]) => Math.abs(x - p.x) < margin + 20 && Math.abs(y - p.y) < margin + 20 && Math.hypot(x - p.x, y - p.y) < margin + 20);
   }
 
   #plantFlowers() {

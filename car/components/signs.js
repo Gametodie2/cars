@@ -132,7 +132,7 @@ function placeSigns(world, map) {
   const crossings = world.markings.filter((m) => m instanceof Crossing);
   const BACK = 85; // how far before the middle of the junction you stop
 
-  const junctions = [...map.arms.keys()].filter((j) => map.arms.get(j).length > 2 && !map.free.has(j) && !map.merges.has(j));
+  const junctions = [...map.arms.keys()].filter((j) => map.arms.get(j).length > 2 && !map.free.has(j) && !map.merges.has(j) && !map.entries.has(j)); // (roundabouts: cityGen.js)
   const lonely = (j) => !map.big(j) && junctions.every((k) => k == j || distance(map.points[k], map.points[j]) > 350);
 
   // the place to stop on the road from `arm` to junction `j`; null when you'd see it too late
@@ -288,4 +288,5 @@ function placeSigns(world, map) {
       }
     }
   }
+  placeLevelCrossings(world, map); // where the railway crosses a road (rails.js)
 }

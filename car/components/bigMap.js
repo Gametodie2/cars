@@ -154,6 +154,8 @@ class BigMap {
     ctx.lineWidth = px;
     ctx.fill(this.houses);
     ctx.stroke(this.houses);
+    miniMap.drawRails(ctx, px);
+    ctx.lineCap = "round";
     road(132, "#8d9299", 6);
     road(100, "#ffffff", 4);
 

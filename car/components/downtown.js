@@ -70,7 +70,7 @@ class Downtown {
 
   drawGround(ctx, near) {
     const { centre } = this;
-    if (!centre || !near({ x: 4400, y: 7900 }, 1100)) return;
+    if (!centre || !near(centre.hub || { x: 4400, y: 7900 }, centre.hub ? 1700 : 1100)) return;
     const { park, plaza, pond } = centre;
     const time = performance.now() / 1000;
 
@@ -131,7 +131,7 @@ class Downtown {
     ctx.fill();
     ctx.clip();
     ctx.fillStyle = "rgba(255, 255, 255, 0.07)";
-    for (let x = park[0].x; x < park[2].x + 40; x += 64) ctx.fillRect(x, park[0].y, 32, 700);
+    for (let x = park[0].x; x < park[2].x + 40; x += 64) ctx.fillRect(x, park[0].y, 32, Math.max(700, park[2].y - park[0].y + 40));
     ctx.strokeStyle = "#d9c79c";
     ctx.lineWidth = 30;
     ctx.beginPath();
