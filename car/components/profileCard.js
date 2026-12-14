@@ -10,7 +10,7 @@ class ProfileCard {
     this.last = 0;
     this.closed = false;
     card.querySelector(".hide").addEventListener("click", () => this.show(this.closed));
-    this.show(true);
+    this.show(false); // only the name, until you open it
   }
 
   show(open) {
@@ -59,7 +59,7 @@ class ProfileCard {
       if (!subject.bus && !subject.truck && !subject.player && !subject.emergency) rows.push(["Mood", who.mood]);
     }
     this.name.textContent = subject.player ? "You" : `${who.first} ${who.last}`;
-    this.about.textContent = subject.player ? "W A S D or the arrow keys to drive" : `${who.age} · ${sex} · ${who.job}`;
+    this.about.textContent = subject.player ? (matchMedia("(pointer: coarse)").matches ? "Drive with the buttons below" : "W A S D or the arrow keys to drive") : `${who.age} · ${sex} · ${who.job}`;
     const html = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${ProfileCard.#safe(v)}</dd></div>`).join("");
     if (this.rows.innerHTML != html) this.rows.innerHTML = html;
     if (fresh) this.#paint(subject, person);
@@ -85,6 +85,11 @@ class ProfileCard {
       g.translate(26, 28);
       g.scale(2.6 / copy.size * 0.52, 2.6 / copy.size * 0.52);
       copy.draw(g);
+    } else if (subject.model && !subject.truck && !subject.bus) {
+      // its own model (vehicles.js), as big as fits in the circle
+      const pic = Vehicles.picture(subject.model, subject.color);
+      const k = 44 / Math.max(pic.h, pic.w);
+      g.drawImage(pic.canvas, 26 - (pic.w * k) / 2, 26 - (pic.h * k) / 2, pic.w * k, pic.h * k);
     } else {
       g.fillStyle = subject.color || "#ccc";
       g.beginPath();

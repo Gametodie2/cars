@@ -15,11 +15,14 @@
       <button onclick="discard()">🗑️</button>
     </div> -->
     <div id="viewButtons" role="toolbar" aria-label="View">
-      <button id="dayNight" title="Day or night (key N)">Day / night</button>
-      <button id="weatherButton" title="Weather: changing, clear, rain or fog">Weather</button>
       <button id="soundButton" title="Sound of the town (key V)" aria-pressed="false">Sound off</button>
       <button id="driveButton" title="Drive a car yourself: W A S D or the arrow keys (key C)" aria-pressed="false">Drive</button>
-      <button id="freeButton" title="Free camera: drag to look around, wheel to zoom (key F)" aria-pressed="false">Free camera</button>
+      <button id="moreButton" aria-expanded="false" aria-controls="more">More</button>
+      <!-- on a phone these fold away under More -->
+      <div id="more">
+      <button id="freeButton" title="Free camera: drag to look around, wheel or pinch to zoom (key F)" aria-pressed="false">Free camera</button>
+      <button id="dayNight" title="Day or night (key N)">Day / night</button>
+      <button id="weatherButton" title="Weather: changing, clear, rain or fog">Weather</button>
       <button id="openSettings" title="Graphics and town">Settings</button>
       <span class="group" role="group" aria-label="Time">
         <button id="pause" title="Pause (space)" aria-pressed="false">Pause</button>
@@ -31,6 +34,18 @@
       <button id="worksButton" title="Roadworks: click a road to close it, click again to open it (key X)" aria-pressed="false">Roadworks</button>
       <button id="sirenButton" title="Send an ambulance, police car or fire engine (key E)">Emergency</button>
       <button id="numbersButton" title="Numbers about the town (key T)" aria-pressed="false">Numbers</button>
+      </div>
+    </div>
+    <!-- driving on a touch screen: steer left and right, gas and brake -->
+    <div id="pad" hidden>
+      <div class="steer">
+        <button data-key="left" aria-label="Steer left">◀</button>
+        <button data-key="right" aria-label="Steer right">▶</button>
+      </div>
+      <div class="pedals">
+        <button data-key="forward" aria-label="Gas">▲</button>
+        <button data-key="reverse" aria-label="Brake, reverse">▼</button>
+      </div>
     </div>
     <section id="numbers" hidden aria-label="Numbers about the town">
       <h3>The town now</h3>
@@ -152,6 +167,7 @@
     <script src="./components/car.js"></script>
     <script src="./components/people.js"></script>
     <script src="./components/trucks.js"></script>
+    <script src="./components/vehicles.js"></script>
     <script src="./components/traffic.js"></script>
 
     <script src="./components/daylight.js"></script>

@@ -203,9 +203,9 @@ class Town {
 
   // a new car somewhere with nobody near
   static EMERGENCY = {
-    ambulance: { color: "#f4f4f2", name: "Ambulance" },
-    police: { color: "#24439c", name: "Police car" },
-    fire: { color: "#d7261e", name: "Fire engine" },
+    ambulance: { color: "#f2d21b", name: "Ambulance" },
+    police: { color: "#f5f5f5", name: "Police car" },
+    fire: { color: "#c0392b", name: "Fire engine" },
   };
   // (gas: never below 1, or a car could not get past its own friction)
   static STYLES = { calm: { speed: 0.9, gas: 1 }, normal: { speed: 1, gas: 1 }, sporty: { speed: 1, gas: 1.15 } }; // (faster than the limit: the brains brake too late for red)
@@ -228,6 +228,7 @@ class Town {
         while (inputs.length > 20) inputs.pop(), weights.pop();
       }
       Object.assign(car, { nav, info, color: line ? line.color : color, truck, bus: line, still: 0, downtime: 0, level: 0, gone: 0 });
+      car.model = emergency || null;
       if (emergency) {
         car.emergency = { kind: emergency, siren: Math.random() < 0.5, timer: 60 * (10 + Math.random() * 30) };
         car.maxSpeed *= 1.1;
@@ -238,6 +239,9 @@ class Town {
         car.style = r < 0.25 ? "calm" : r < 0.78 ? "normal" : "sporty";
         car.maxSpeed *= Town.STYLES[car.style].speed;
         car.acceleration *= Town.STYLES[car.style].gas;
+        car.model = Vehicles.pick(car.style);
+        const fixed = Vehicles.MODELS[car.model].color; // a taxi is black
+        if (fixed) car.color = fixed;
       }
       if (truck || line) car.trailer = new Trailer(car); // a bus bends in the middle
       this.cars.push(car);

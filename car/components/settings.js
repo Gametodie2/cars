@@ -1,6 +1,6 @@
 /* The settings: graphics (Auto, Low, Medium, High), weather and sound. Kept in the browser, so they
    are the same next time. "Auto" starts high and steps down by itself when the screen can't keep up,
-   so a slower computer still gets a smooth picture. */
+   so a slower computer still gets a smooth picture; and up again when there is room. */
 class Settings {
   static PRESETS = {
     // resolution (canvas pixels per screen pixel, at most), shadows, detail of trees and houses,
@@ -19,15 +19,16 @@ class Settings {
     } catch {}
     this.graphics = saved.graphics || "auto";
     this.weather = saved.weather || "changing";
+    this.sound = saved.sound !== false; // on, unless you switched it off
     // Auto starts where this computer ended up last time, or at the top
     const guess = navigator.hardwareConcurrency >= 6 && !/Mobi|Android/i.test(navigator.userAgent) ? "high" : "medium";
     this.auto = Settings.ORDER.includes(saved.auto) ? saved.auto : guess;
-    this.frames = { from: 0, count: 0, slow: 0 };
+    this.frames = { from: 0, count: 0, slow: 0, fast: 0, prev: 0, calmFrom: 0 };
   }
 
   save() {
     try {
-      localStorage.setItem("town-settings", JSON.stringify({ graphics: this.graphics, weather: this.weather, auto: this.auto }));
+      localStorage.setItem("town-settings", JSON.stringify({ graphics: this.graphics, weather: this.weather, auto: this.auto, sound: this.sound }));
     } catch {}
   }
 
@@ -45,14 +46,21 @@ class Settings {
     return Math.min(window.devicePixelRatio || 1, this.preset.dpr);
   }
 
-  /* call every frame with the time and how long the frame took to work out (ms); on Auto, returns
-     the new level when it had to step down: fewer than ~45 frames a second for 3 seconds in a row.
-     (Very few frames while hardly working means the browser holds the page back, in a window
-     out of sight: that is not slow.) */
+  /* call every frame with the time and how long the frame took to work out (ms). On Auto it returns
+     { level, up } when it changed the level:
+     - down: fewer than ~45 frames a second for 3 seconds in a row;
+     - up again: 55 frames or more with time to spare, for 10 seconds in a row (not within a minute
+       of going down, so it doesn't keep going back and forth).
+     A single long frame (a tab coming back, a page busy with something else for a moment) is no
+     reason: that second doesn't count. Nor are very few frames while hardly working, which means
+     the browser holds the page back, in a window out of sight. */
   measure(time, work) {
     if (this.graphics != "auto" || document.hidden) return null;
     const f = this.frames;
-    if (!f.from) Object.assign(f, { from: time, work: 0 });
+    const gap = f.prev ? time - f.prev : 0;
+    f.prev = time;
+    if (gap > 250) return Object.assign(f, { from: 0, count: 0, work: 0 }), null; // a hitch
+    if (!f.from) Object.assign(f, { from: time, count: 0, work: 0 });
     f.count++;
     f.work += work;
     if (time - f.from < 1000) return null;
@@ -61,12 +69,21 @@ class Settings {
     Object.assign(f, { from: time, count: 0, work: 0 });
     const held = fps < 12 && busy < 8;
     f.slow = fps < 45 && !held ? f.slow + 1 : 0;
+    f.fast = fps >= 55 && busy < 6 ? f.fast + 1 : 0;
     const i = Settings.ORDER.indexOf(this.auto);
-    if (f.slow < 3 || i == 0) return null;
-    f.slow = 0;
-    this.auto = Settings.ORDER[i - 1];
-    this.save();
-    return this.auto;
+    if (f.slow >= 3 && i > 0) {
+      Object.assign(f, { slow: 0, fast: 0, calmFrom: time + 60000 });
+      this.auto = Settings.ORDER[i - 1];
+      this.save();
+      return { level: this.auto, up: false };
+    }
+    if (f.fast >= 10 && i < Settings.ORDER.length - 1 && time > f.calmFrom) {
+      Object.assign(f, { slow: 0, fast: 0 });
+      this.auto = Settings.ORDER[i + 1];
+      this.save();
+      return { level: this.auto, up: true };
+    }
+    return null;
   }
 }
 

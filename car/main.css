@@ -30,6 +30,7 @@ button:hover {
 
 #carCanvas {
   background-color: #2a5;
+  touch-action: none; /* a finger moves and pinches the map, not the page */
 }
 
 #miniMapCanvas {
@@ -176,7 +177,7 @@ body.old #numbers {
 #stats {
   position: absolute;
   left: 28px;
-  top: 56px;
+  top: var(--below-bar, 56px);
   z-index: 2;
   padding: 6px 10px;
   border-radius: 6px;
@@ -348,7 +349,7 @@ body.narrow:has(#brain:not(.closed)) #dashboardCanvas {
 #profile {
   position: absolute;
   left: 24px;
-  top: 56px;
+  top: var(--below-bar, 56px);
   z-index: 2;
   width: 300px;
   box-sizing: border-box;
@@ -411,18 +412,15 @@ body.old #profile {
   display: none;
 }
 body:has(#stats:not([hidden])) #profile {
-  top: 96px;
+  top: calc(var(--below-bar, 56px) + 40px);
 }
 /* small screens: the card goes to the top, under the buttons, and only shows the name */
 body.narrow #profile {
   left: 10px;
-  top: 52px;
+  top: var(--below-bar, 52px);
   width: auto;
   max-width: calc(100vw - 150px);
   padding: 6px 10px;
-}
-body.narrow #profile dl {
-  display: none;
 }
 body.narrow #profile .hide canvas {
   width: 36px;
@@ -447,7 +445,7 @@ body.narrow #viewButtons button {
   font-size: 12px;
 }
 body.narrow #profile {
-  top: 92px;
+  top: var(--below-bar, 92px); /* (the buttons take more rows here: the variable knows how many) */
 }
 /* a short message at the bottom */
 #toast {
@@ -570,4 +568,129 @@ body.freeCam #carCanvas {
 }
 body.freeCam #carCanvas:active {
   cursor: grabbing;
+}
+
+/* ---- the buttons: the ones you use most, and the rest under More ---- */
+body.narrow #viewButtons {
+  max-width: calc(100vw - 30vmin - 30px); /* next to the minimap */
+}
+#moreButton[aria-expanded="true"] {
+  background: #1c6b46;
+}
+#more {
+  display: none;
+}
+body.moreOpen #more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  position: fixed;
+  left: 24px;
+  width: min(520px, calc(100vw - 48px));
+  top: var(--below-bar, 52px);
+  z-index: 6;
+  padding: 10px;
+  border-radius: 16px;
+  background: rgba(16, 18, 24, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+body.narrow #viewButtons button {
+  min-height: 40px; /* big enough for a finger */
+}
+
+/* ---- driving with your fingers ---- */
+#pad {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  z-index: 4;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 12px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#pad[hidden] {
+  display: none;
+}
+#pad .steer,
+#pad .pedals {
+  display: flex;
+  gap: 10px;
+  pointer-events: auto;
+}
+#pad .pedals {
+  flex-direction: column;
+  margin-right: calc(var(--hud, 130px) + 12px); /* left of the speedometer */
+}
+#pad button {
+  width: 68px;
+  height: 68px;
+  margin: 0;
+  border-radius: 50%;
+  background: rgba(16, 18, 24, 0.72);
+  color: #fff;
+  font-size: 24px;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#pad button.on {
+  background: #1c6b46;
+}
+/* while you drive on a phone, the brain panel makes room */
+body.driving.narrow #brain {
+  display: none;
+}
+body.narrow.moreOpen #more {
+  left: 10px;
+  width: auto;
+  right: 10px;
+}
+body.moreOpen #viewButtons {
+  z-index: 7; /* the open panel over the card and the brain */
+}
+body.moreOpen #more button {
+  background: rgba(255, 255, 255, 0.12);
+}
+body.moreOpen #more button[aria-pressed="true"] {
+  background: #1c6b46;
+}
+
+/* ---- out of the way: a few seconds without moving the mouse or a finger, the buttons and the
+   panels fade; move and they are back ---- */
+#viewButtons,
+#profile,
+#brain,
+#numbers,
+#stats {
+  transition: opacity 0.6s ease;
+}
+body.idle #viewButtons,
+body.idle #profile,
+body.idle #brain,
+body.idle #numbers,
+body.idle #stats {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-height: 500px) {
+  #pad button {
+    width: 54px;
+    height: 54px;
+    font-size: 20px;
+  }
+  #pad .pedals {
+    flex-direction: row-reverse; /* side by side: there is no room above each other */
+  }
+}
+body.driving #toast {
+  bottom: 96px; /* above the pad */
+}
+@media (pointer: coarse) {
+  #settings .keys {
+    display: none; /* no keyboard here */
+  }
 }

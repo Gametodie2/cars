@@ -83,6 +83,7 @@ class Freemode {
     car.maxSpeed = 4;
     car.controls = this.keys;
     Object.assign(car, { player: true, color: takeOver ? takeOver.color : "#ff6a00", gone: 0, still: 0, downtime: 0, level: 0, info: carInfo });
+    car.model = takeOver && takeOver.model ? takeOver.model : "sports";
     if (takeOver) {
       car.speed = takeOver.speed;
       car.driver = takeOver.driver;

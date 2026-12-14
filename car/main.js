@@ -12,6 +12,7 @@ const DPR = () => (OLD ? 1 : settings.dpr());
 document.body.classList.toggle("old", OLD);
 var viewport; // assigned below; layout() may run before it exists
 const isNarrow = () => EMBED || window.innerWidth < 760;
+const touchy = () => matchMedia("(pointer: coarse)").matches; // a finger, not a mouse
 
 function layout() {
   const narrow = isNarrow();
@@ -28,7 +29,9 @@ function layout() {
   const h = window.innerHeight;
   fit(networkCanvas, OLD && !narrow ? 300 : 0, h);
   fit(carCanvas, w, h);
-  const hud = narrow ? Math.max(120, Math.min(170, Math.round(window.innerHeight * 0.26))) : 240;
+  // the speedometer: on a phone a third of the narrow side at most
+  const hud = narrow ? Math.max(110, Math.min(170, Math.round(window.innerHeight * 0.26), Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.34))) : 240;
+  document.body.style.setProperty("--hud", hud + "px");
   dashboardCanvas.width = dashboardCanvas.height = Math.round(hud * Math.min(window.devicePixelRatio || 1, 2));
   dashboardCanvas.style.width = dashboardCanvas.style.height = hud + "px";
   if (viewport) {
@@ -87,11 +90,11 @@ const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
 if (renderer) renderer.map = roadMap; // for the traffic flow and the roadworks
 if (scenery) miniMap.addWater(scenery);
 if (world.railway && !OLD) miniMap.addRails(world.railway.points);
-const brainPanel = OLD ? null : new BrainPanel(document.getElementById("brain"), !isNarrow());
+const brainPanel = OLD ? null : new BrainPanel(document.getElementById("brain"), false); // folded: open it to look inside
 const profile = OLD ? null : new ProfileCard(document.getElementById("profile"));
 const bigMap = OLD ? null : new BigMap(world, miniMap);
 const weather = new Weather(settings.weather);
-const sound = new CitySound();
+const sound = new CitySound(settings.sound);
 const freemode = new Freemode(world, town, roadMap);
 
 /* ---- graphics: fewer details, cars and people on a slower computer (settings.js) ---- */
@@ -154,16 +157,61 @@ function nextWeather() {
   showWeather();
 }
 function toggleSound() {
-  const on = sound.toggle();
-  buttons.sound.textContent = on ? "Sound on" : "Sound off";
-  buttons.sound.setAttribute("aria-pressed", on);
+  settings.sound = sound.toggle();
+  settings.save();
+  showSound();
 }
+function showSound() {
+  buttons.sound.textContent = sound.want ? "Sound on" : "Sound off";
+  buttons.sound.setAttribute("aria-pressed", sound.want);
+}
+showSound();
+// browsers play sound only after you clicked, tapped or pressed a key: start it then
+// (not for the sound button itself: that one switches it on or off)
+for (const type of ["pointerdown", "keydown", "touchend"]) {
+  window.addEventListener(type, (e) => e.target != buttons.sound && !(type == "keydown" && e.key.toLowerCase() == "v") && sound.wake(), { capture: true });
+}
+document.addEventListener("visibilitychange", () => !document.hidden && sound.on && sound.ctx && sound.ctx.resume());
 function showModes() {
   buttons.drive.setAttribute("aria-pressed", freemode.driving);
-  buttons.drive.textContent = freemode.driving ? "Stop driving" : "Drive";
+  buttons.drive.textContent = freemode.driving ? (isNarrow() ? "Get out" : "Stop driving") : "Drive";
   buttons.free.setAttribute("aria-pressed", freemode.free);
   document.body.classList.toggle("freeCam", freemode.free);
+  document.body.classList.toggle("driving", freemode.driving);
+  // on a touch screen (or a small one) you drive with the buttons on the screen
+  pad.hidden = !(freemode.driving && (isNarrow() || matchMedia("(pointer: coarse)").matches));
+  if (pad.hidden) for (const b of pad.querySelectorAll("button")) release(b);
 }
+
+/* ---- the touch pad: hold a button to steer, to give gas or to brake ---- */
+const pad = document.getElementById("pad");
+function release(b) {
+  freemode.keys[b.dataset.key] = false;
+  b.classList.remove("on");
+}
+for (const b of pad.querySelectorAll("button")) {
+  b.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    try {
+      b.setPointerCapture(e.pointerId); // the finger may slide a bit: it still holds this button
+    } catch {}
+    freemode.keys[b.dataset.key] = true;
+    b.classList.add("on");
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(type, () => release(b));
+  b.addEventListener("contextmenu", (e) => e.preventDefault()); // a long press is not a menu
+}
+
+/* ---- More: on a phone the buttons you need less fold away under it ---- */
+const moreButton = document.getElementById("moreButton");
+function showMore(open) {
+  document.body.classList.toggle("moreOpen", open);
+  moreButton.setAttribute("aria-expanded", open);
+}
+moreButton.addEventListener("click", () => showMore(!document.body.classList.contains("moreOpen")));
+// a choice made, or a tap on the map: it folds away again
+document.getElementById("more").addEventListener("click", (e) => e.target.closest("button") && showMore(false));
+carCanvas.addEventListener("pointerdown", () => showMore(false));
 
 // take the wheel of a car of your own, where you are looking now; or give it back
 let followedBefore = null;
@@ -186,7 +234,7 @@ function toggleDrive() {
     }
     if (!car) return;
     follow(car, true);
-    toast("Drive with W A S D or the arrow keys. R: a new car. C: get out");
+    toast(touchy() ? "Steer with the buttons below: gas, brake, left and right" : "Drive with W A S D or the arrow keys. R: a new car. C: get out");
   }
   showModes();
 }
@@ -197,7 +245,7 @@ function toggleFree() {
     glide.y = freemode.eye.y - bestCar.y;
   } else {
     freemode.look({ x: bestCar.x + glide.x, y: bestCar.y + glide.y }, viewport.zoom);
-    toast("Drag to look around, wheel to zoom. Click a car or a person to follow them");
+    toast(touchy() ? "Drag to look around, pinch to zoom. Tap a car or a person to follow them" : "Drag to look around, wheel to zoom. Click a car or a person to follow them");
   }
   showModes();
 }
@@ -281,13 +329,40 @@ function pointedAt(e) {
   const car = carAt(place, Math.max(34, 24 * viewport.zoom));
   return person && (!car || distance(person, place) < distance(car, place)) ? person : car;
 }
-/* drag the map: the free camera, from where you are looking */
+/* drag the map: the free camera, from where you are looking. Two fingers: pinch to zoom */
 const drag = { on: false, x: 0, y: 0, moved: 0 };
+const fingers = new Map(); // pointer -> where it is now
+let pinch = null; // { d: how far apart the fingers were, zoom: the zoom then }
+const apart = () => {
+  const [a, b] = [...fingers.values()];
+  return Math.max(10, Math.hypot(a.x - b.x, a.y - b.y));
+};
 carCanvas.addEventListener("pointerdown", (e) => {
   if (e.button != 0) return;
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (fingers.size == 2) {
+    pinch = { d: apart(), zoom: viewport.zoom };
+    zoomTo = null;
+    drag.moved = 99; // and no click when the fingers come off
+    return;
+  }
   Object.assign(drag, { on: true, x: e.clientX, y: e.clientY, moved: 0 });
 });
+const lift = (e) => {
+  fingers.delete(e.pointerId);
+  if (fingers.size < 2) pinch = null;
+  if (!fingers.size) return (drag.on = false);
+  const [left] = fingers.values(); // one finger stays: it drags on from where it is
+  Object.assign(drag, { x: left.x, y: left.y });
+};
+window.addEventListener("pointercancel", lift);
 window.addEventListener("pointermove", (e) => {
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && fingers.size >= 2) {
+    // fingers apart: closer by (a smaller zoom), together: further away
+    viewport.zoom = Math.max(0.5, Math.min(5, (pinch.zoom * pinch.d) / apart()));
+    return;
+  }
   if (!drag.on) return;
   const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
   drag.moved += Math.abs(dx) + Math.abs(dy);
@@ -300,7 +375,7 @@ window.addEventListener("pointermove", (e) => {
   freemode.eye.x -= dx * viewport.zoom;
   freemode.eye.y -= dy * viewport.zoom;
 });
-window.addEventListener("pointerup", () => (drag.on = false));
+window.addEventListener("pointerup", lift);
 carCanvas.addEventListener("click", (e) => {
   if (drag.moved >= 6) return; // that was a drag, not a click
   if (works) return roadworks(viewport.getMouse(e));
@@ -473,11 +548,11 @@ function animate(time) {
   if (!document.body.classList.contains("ready")) document.body.classList.add("ready");
   const work = performance.now() - began;
   measure(time, work);
-  const lower = settings.measure(time, work);
-  if (lower) {
+  const changed = settings.measure(time, work);
+  if (changed) {
     applyGraphics();
     panel.refresh();
-    toast(`Graphics set to ${lower} to keep it smooth (Settings)`);
+    if (!changed.up) toast(`Graphics set to ${changed.level} to keep it smooth (Settings)`);
   }
 }
 
@@ -549,3 +624,25 @@ function measure(time, work) {
 }
 
 requestAnimationFrame(animate);
+
+// the card and the numbers line sit just under the buttons, however many rows those take
+const toolbar = document.getElementById("viewButtons");
+if (toolbar && window.ResizeObserver) {
+  new ResizeObserver(() => document.body.style.setProperty("--below-bar", toolbar.offsetTop + toolbar.offsetHeight + 10 + "px")).observe(toolbar);
+}
+
+/* ---- out of the way: after a few quiet seconds the buttons and panels fade (main.css, .idle).
+   Not while a menu, the settings or the big map is open, or the mouse rests on a panel. ---- */
+const QUIET = 4000;
+let quietTimer = 0;
+function wakeUp() {
+  document.body.classList.remove("idle");
+  clearTimeout(quietTimer);
+  quietTimer = setTimeout(() => {
+    const busy = document.body.classList.contains("moreOpen") || document.querySelector("dialog[open]") || document.querySelector("#viewButtons:hover, #profile:hover, #brain:hover, #numbers:hover, #pad:hover");
+    if (busy) return wakeUp();
+    document.body.classList.add("idle");
+  }, QUIET);
+}
+for (const type of ["pointermove", "pointerdown", "keydown", "wheel"]) window.addEventListener(type, wakeUp, { passive: true, capture: true });
+wakeUp();

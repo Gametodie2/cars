@@ -459,7 +459,9 @@ class TownRenderer {
       const cos = Math.cos(c.angle);
       const pts = [];
       for (const up of [0, 22]) {
-        for (const [x, y] of c.truck instanceof Car ? [[-15, -36], [15, -36], [15, 36], [-15, 36]] : c.bus ? [[-15, -28], [15, -28], [15, 24], [-15, 24]] : [[-13, -24], [13, -24], [13, 24], [-13, 24]]) {
+        const m = c.model && !c.truck && !c.bus && Vehicles.MODELS[c.model];
+        const [mw, ml] = m ? [(m.wid / 2) * Vehicles.SCALE * (m.scale || 1), (m.len / 2) * Vehicles.SCALE * (m.scale || 1)] : [13, 24]; // as big as the model
+        for (const [x, y] of c.truck instanceof Car ? [[-15, -36], [15, -36], [15, 36], [-15, 36]] : c.bus ? [[-15, -28], [15, -28], [15, 24], [-15, 24]] : [[-mw, -ml], [mw, -ml], [mw, ml], [-mw, ml]]) {
           pts.push({ x: c.x + x * cos + y * sin + shadow.x * up, y: c.y - x * sin + y * cos + shadow.y * up });
         }
       }
@@ -526,6 +528,28 @@ class TownRenderer {
   #drawCar(ctx, car) {
     if (car.truck) this.trucks.drawTruck(ctx, car);
     if (car.bus) this.buses.drawBus(ctx, car);
+    // a car of its own model (vehicles.js), with its own brake lights, indicators and light bar;
+    // trucks and buses draw themselves
+    if (!car.truck && !car.bus && car.model) {
+      const on = !car.damaged;
+      const model = Vehicles.picture(car.model, car.damaged ? Vehicles.WRECK : car.color, {
+        brake: on && car.offGas > 5,
+        blink: on && car.signal && Car.blink() ? car.signal : null,
+        siren: on && car.emergency && car.emergency.siren ? (Math.floor(performance.now() / 200) % 2 ? 1 : 2) : 0,
+      });
+      ctx.save();
+      ctx.translate(car.x, car.y);
+      ctx.rotate(-car.angle);
+      ctx.drawImage(model.canvas, -model.w / 2, -model.h / 2, model.w, model.h);
+      if (this.daylight.dark > 0.3 && on) {
+        // headlights at night, at the front corners
+        ctx.globalCompositeOperation = "lighter";
+        for (const s of [-1, 1]) ctx.drawImage(this.#glow("255, 244, 214"), s * (model.wid / 2 - 3) - 8, -model.len / 2 - 6, 16, 16);
+        ctx.globalCompositeOperation = "source-over";
+      }
+      ctx.restore();
+      return;
+    }
     const picture = this.#carPicture(car.damaged ? null : car.color);
     if (!picture) return;
     const w = car.width / 2;
@@ -546,23 +570,6 @@ class TownRenderer {
     for (const s of [-1, 1]) {
       if (car.offGas > 5 && !car.trailer) lamp(s * (w - 7), h - 2, "255, 42, 42", 15);
       if (this.daylight.dark > 0.3 && !car.damaged) lamp(s * (w - 7), -h + 4, "255, 244, 214", 10);
-    }
-    if (car.emergency) {
-      // the light bar on the roof: blue (and red for the fire engine), flashing with the siren on
-      ctx.fillStyle = "#1b1e24";
-      ctx.fillRect(-w + 5, -4, w * 2 - 10, 8);
-      const on = car.emergency.siren && !car.damaged;
-      const flip = Math.floor(performance.now() / 140) % 2;
-      const other = car.emergency.kind == "fire" ? "255, 40, 40" : "40, 110, 255";
-      if (on) lamp(flip ? -w + 9 : w - 9, 0, flip ? "40, 110, 255" : other, 26);
-      else for (const s of [-1, 1]) {
-        ctx.fillStyle = s < 0 ? "#3a64c8" : car.emergency.kind == "fire" ? "#b83a3a" : "#3a64c8";
-        ctx.fillRect(s < 0 ? -w + 5 : w - 12, -3, 7, 6);
-      }
-      if (car.emergency.kind == "ambulance") {
-        ctx.fillStyle = "#e0261b";
-        ctx.fillRect(-w + 2, h - 18, w * 2 - 4, 5);
-      }
     }
     if (car.signal && Car.blink()) {
       const x = car.signal == "left" ? -w + 4 : w - 4;
