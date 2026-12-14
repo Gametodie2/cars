@@ -39,6 +39,8 @@ class BrainPanel {
       return car.doing;
     }
     if (car == world.player) return "You are driving";
+    if (car.emergency && car.emergency.siren) return car.emergency.passing ? "Siren on: passing the others" : "Siren on: on its way";
+    if (car.yields) return "Making way for the " + Town.EMERGENCY[car.yields.emergency.kind].name.toLowerCase();
     const { eyes } = car;
     const ride = car.bus && car.nav.delivery;
     if (ride && ride.busy) return `Line ${ride.line.number} at ${ride.trips[0].depot.name}: people get on`;

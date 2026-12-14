@@ -21,7 +21,28 @@
       <button id="driveButton" title="Drive a car yourself: W A S D or the arrow keys (key C)" aria-pressed="false">Drive</button>
       <button id="freeButton" title="Free camera: drag to look around, wheel to zoom (key F)" aria-pressed="false">Free camera</button>
       <button id="openSettings" title="Graphics and town">Settings</button>
+      <span class="group" role="group" aria-label="Time">
+        <button id="pause" title="Pause (space)" aria-pressed="false">Pause</button>
+        <button data-speed="1" title="Normal speed (key 1)" aria-pressed="true">1×</button>
+        <button data-speed="2" title="Twice as fast (key 2)" aria-pressed="false">2×</button>
+        <button data-speed="4" title="Four times as fast (key 4)" aria-pressed="false">4×</button>
+      </span>
+      <button id="heatButton" title="Traffic flow: green flows, red stands still (key H)" aria-pressed="false">Traffic flow</button>
+      <button id="worksButton" title="Roadworks: click a road to close it, click again to open it (key X)" aria-pressed="false">Roadworks</button>
+      <button id="sirenButton" title="Send an ambulance, police car or fire engine (key E)">Emergency</button>
+      <button id="numbersButton" title="Numbers about the town (key T)" aria-pressed="false">Numbers</button>
     </div>
+    <section id="numbers" hidden aria-label="Numbers about the town">
+      <h3>The town now</h3>
+      <dl>
+        <dt>Cars drive</dt><dd id="numKmh">-</dd>
+        <dt>Standing still</dt><dd id="numWaiting">-</dd>
+        <dt>Crashes, 5 min</dt><dd id="numCrashes">-</dd>
+        <dt>A walk takes</dt><dd id="numWalk">-</dd>
+        <dt>Sirens on</dt><dd id="numSirens">-</dd>
+        <dt>Roads closed</dt><dd id="numClosed">-</dd>
+      </dl>
+    </section>
     <div id="toast" role="status" aria-live="polite"></div>
     <dialog id="settings" aria-labelledby="settingsTitle">
       <div class="head">
@@ -58,7 +79,7 @@
         </div>
         <small>Every visit makes a new town. The same seed always makes the same one. <a href="?classic">The hand-made town</a></small>
       </fieldset>
-      <p class="keys"><b>Keys</b> C drive · W A S D or arrows steer · R new car · F free camera · N day/night · V sound · M map · B brain · I card</p>
+      <p class="keys"><b>Keys</b> C drive · W A S D or arrows steer · R new car · F free camera · N day/night · V sound · M map · B brain · I card · Space pause · 1 2 4 speed · H traffic flow · X roadworks · E emergency · T numbers</p>
     </dialog>
     <div id="stats" hidden></div>
     <section id="brain" aria-label="The car's neural network">

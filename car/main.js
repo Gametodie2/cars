@@ -71,9 +71,11 @@ const TRAFFIC = traffic();
 const COLORS = ["#e23b3b", "#f2c230", "#f5f5f5", "#1c1c1e", "#8e44ad", "#e67e22", "#16a085", "#7f8c8d"];
 const randomOf = (list) => list[Math.floor(Math.random() * list.length)];
 let bestCar = town.add("blue", carInfo); // the car you follow
-for (let i = 1; i < TRAFFIC; i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
-if (town.depots.length) for (let i = 0; i < (isNarrow() ? 4 : 8); i++) town.add(randomOf(COLORS), randomOf(town.carInfos), true); // trucks
+// the special ones first: when the town is full, the room on the roads runs out for the last ones
 for (const line of town.lines) for (let i = 0; i < (isNarrow() ? 1 : 2); i++) town.add(null, randomOf(town.carInfos), false, line); // buses
+if (!OLD) for (const kind of Object.keys(Town.EMERGENCY)) town.add(null, carInfo, false, null, kind); // one of each
+if (town.depots.length) for (let i = 0; i < (isNarrow() ? 4 : 8); i++) town.add(randomOf(COLORS), randomOf(town.carInfos), true); // trucks
+for (let i = 1; i < TRAFFIC; i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
 
 const dashboard = new Dashboard(dashboardCanvas, bestCar);
 window.addEventListener("resize", layout);
@@ -82,6 +84,7 @@ window.addEventListener("resize", layout);
 const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 14, params.has("time"));
 const scenery = OLD ? null : new Scenery(world);
 const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
+if (renderer) renderer.map = roadMap; // for the traffic flow and the roadworks
 if (scenery) miniMap.addWater(scenery);
 if (world.railway && !OLD) miniMap.addRails(world.railway.points);
 const brainPanel = OLD ? null : new BrainPanel(document.getElementById("brain"), !isNarrow());
@@ -99,7 +102,7 @@ function applyGraphics() {
   layout();
   town.setPeople(isNarrow() ? Math.min(60, preset.people) : preset.people);
   // as many ordinary cars as the setting says (trucks and buses stay)
-  const ordinary = () => town.cars.filter((c) => !c.truck && !c.bus);
+  const ordinary = () => town.cars.filter((c) => !c.truck && !c.bus && !c.emergency);
   while (ordinary().length > traffic()) {
     const car = ordinary().reverse().find((c) => c != bestCar);
     if (!car) break;
@@ -217,6 +220,16 @@ window.addEventListener("keydown", (e) => {
   if (key == "i" && profile) profile.show(profile.closed);
   if (key == "r" && freemode.driving) follow(freemode.reset(), true);
   if (key == "escape" && freemode.driving) toggleDrive();
+  if (OLD) return;
+  if (key == " " && !freemode.driving) {
+    e.preventDefault();
+    togglePause();
+  }
+  if (["1", "2", "4"].includes(key)) setSpeed(+key);
+  if (key == "h") toggleHeat();
+  if (key == "x") toggleWorks();
+  if (key == "e") sendEmergency();
+  if (key == "t") toggleNumbers();
 });
 // in the free camera the keys move the view, when you are not driving
 const panKeys = new Set();
@@ -290,6 +303,7 @@ window.addEventListener("pointermove", (e) => {
 window.addEventListener("pointerup", () => (drag.on = false));
 carCanvas.addEventListener("click", (e) => {
   if (drag.moved >= 6) return; // that was a drag, not a click
+  if (works) return roadworks(viewport.getMouse(e));
   follow(pointedAt(e));
 });
 carCanvas.addEventListener("mousemove", (e) => {
@@ -320,7 +334,7 @@ function step() {
     // crashed or hopelessly stuck: a moment to see what happened, then a new trip somewhere else
     if (car.downtime < 150 && car.still < 3600) continue;
     town.remove(car);
-    const fresh = town.add(car.color, car.info, car.truck, car.bus);
+    const fresh = town.add(car.color, car.info, car.truck, car.bus, car.emergency && car.emergency.kind);
     if (car == bestCar) bestCar = fresh || randomOf(town.cars);
   }
   world.people = town.people;
@@ -342,6 +356,90 @@ function between(t) {
   return () => moved.forEach((o, i) => Object.assign(o, now[i]));
 }
 
+/* ---- the tools: time, traffic flow, roadworks, emergencies, numbers ---- */
+
+const clock = { speed: 1, paused: false };
+const timeButtons = [...document.querySelectorAll("#viewButtons [data-speed]")];
+const pauseButton = document.getElementById("pause");
+function setSpeed(speed) {
+  Object.assign(clock, { speed, paused: false });
+  showClock();
+}
+function togglePause() {
+  clock.paused = !clock.paused;
+  showClock();
+}
+function showClock() {
+  pauseButton.setAttribute("aria-pressed", clock.paused);
+  pauseButton.textContent = clock.paused ? "Play" : "Pause";
+  for (const b of timeButtons) b.setAttribute("aria-pressed", !clock.paused && +b.dataset.speed == clock.speed);
+}
+pauseButton.addEventListener("click", togglePause);
+for (const b of timeButtons) b.addEventListener("click", () => setSpeed(+b.dataset.speed));
+
+const heatButton = document.getElementById("heatButton");
+function toggleHeat() {
+  if (!renderer) return;
+  renderer.heat = renderer.heat ? null : town.heat || (town.heat = new Map());
+  heatButton.setAttribute("aria-pressed", !!renderer.heat);
+  if (renderer.heat) toast("Traffic flow: green where cars drive the limit, red where they stand still");
+}
+heatButton.addEventListener("click", toggleHeat);
+
+const worksButton = document.getElementById("worksButton");
+let works = false;
+function toggleWorks() {
+  works = !works;
+  worksButton.setAttribute("aria-pressed", works);
+  document.body.classList.toggle("works", works);
+  if (works) toast("Click a road to close it for roadworks, click it again to open it. X: done");
+}
+worksButton.addEventListener("click", toggleWorks);
+// the road nearest to where you clicked: close it, or open it again
+function roadworks(place) {
+  let best = null;
+  for (const [a, b] of roadMap.edges) {
+    const key = RoadMap.key(a, b);
+    if (roadMap.motorway.has(key) || roadMap.yards.has(key)) continue;
+    const away = new Segment(roadMap.points[a], roadMap.points[b]).distanceToPoint(place);
+    if (away < 60 && (!best || away < best.away)) best = { a, b, away };
+  }
+  if (!best) return toast("No street there (the motorway stays open)");
+  const closed = town.close(best.a, best.b);
+  toast(closed ? "Road closed: the traffic takes another way" : "Road open again");
+}
+
+function sendEmergency() {
+  const car = town.cars.filter((c) => c.emergency && !c.damaged).sort((p, q) => p.emergency.siren - q.emergency.siren)[0];
+  if (!car) return;
+  car.emergency.siren = true;
+  car.emergency.timer = 60 * 45;
+  follow(car);
+  toast(`The ${Town.EMERGENCY[car.emergency.kind].name.toLowerCase()} is on its way: watch the others make way`);
+}
+document.getElementById("sirenButton").addEventListener("click", sendEmergency);
+
+const numbersButton = document.getElementById("numbersButton");
+const numbers = document.getElementById("numbers");
+function toggleNumbers() {
+  numbers.hidden = !numbers.hidden;
+  numbersButton.setAttribute("aria-pressed", !numbers.hidden);
+}
+numbersButton.addEventListener("click", toggleNumbers);
+let numbersAt = 0;
+function showNumbers(time) {
+  if (numbers.hidden || time - numbersAt < 500) return;
+  numbersAt = time;
+  const s = town.stats();
+  const set = (id, text) => (document.getElementById(id).textContent = text);
+  set("numKmh", `${Math.round(s.kmh)} km/h`);
+  set("numWaiting", `${Math.round(s.waiting * 100)}%`);
+  set("numCrashes", s.crashes);
+  set("numWalk", s.walk == null ? "-" : s.walk < 60 ? `${Math.round(s.walk)} s` : `${(s.walk / 60).toFixed(1)} min`);
+  set("numSirens", s.sirens);
+  set("numClosed", roadMap.closed.size);
+}
+
 let last = null;
 let behind = 0; // seconds the town still has to catch up
 function animate(time) {
@@ -357,15 +455,17 @@ function animate(time) {
   } else {
     // a slow computer can't do all the steps: then the town goes a bit slower instead of the
     // screen freezing up, trying to catch up (at most 4 steps a frame: 15 frames a second)
-    behind = Math.min(behind + seconds, STEP * 4);
+    // (paused: no steps, and everything stays where it is drawn now; 2x and 4x: more steps a frame)
+    if (!clock.paused) behind = Math.min(behind + seconds * clock.speed, STEP * 4 * clock.speed);
     for (; behind >= STEP; behind -= STEP) {
       for (const o of movers()) o.was = placeOf(o);
       world.tickLights();
       step();
     }
-    daylight.update(seconds);
-    scenery.update(seconds);
-    weather.update(seconds);
+    const passed = clock.paused ? 0 : seconds * clock.speed;
+    daylight.update(passed);
+    scenery.update(passed);
+    weather.update(passed);
     const putBack = between(behind / STEP);
     drawFrame(time, seconds);
     putBack();
@@ -413,6 +513,7 @@ function drawFrame(time, seconds) {
     weather.draw(carCtx, css.w, css.h, viewport.dpr, seconds, viewport.zoom, settings.preset.rain);
     sound.update(seconds, { eye: viewPoint, zoom: viewport.zoom, width: css.w * viewport.zoom, cars: allCars(), rain: weather.amount.rain, day: 1 - daylight.dark });
     if (profile) profile.update(bestCar, time);
+    showNumbers(time);
   }
   miniMap.update(viewPoint, allCars(), bestCar.color, bestCar.truck || bestCar.bus ? bestCar.nav.path().map((i) => roadMap.points[i]) : null, town.depots);
   if (bigMap) bigMap.draw(allCars(), bestCar);

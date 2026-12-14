@@ -37,6 +37,7 @@ class RoadMap {
     }
     const onlyOneWay = (i) => (ins[i] || []).length + (outs[i] || []).length == this.arms.get(i).length;
     this.merges = new Set(Object.keys(ins).map(Number).filter((i) => ins[i].length > 1 && onlyOneWay(i)));
+    this.closed = new Set(); // roads closed for roadworks (freemode tools): nobody plans a way over them
     // where you drive onto a roundabout: the cars already on it go first
     this.entries = new Set(roundabouts.flatMap((r) => r.entries));
     this.free = new Set([...motorwayEnds, ...Object.keys(outs).map(Number).filter((i) => outs[i].length > 1 && onlyOneWay(i))]);
@@ -108,7 +109,7 @@ class RoadMap {
     const h = this.heading(a, b);
     return this.next.get(b).filter((c) => {
       const key = RoadMap.key(b, c);
-      return c != a && dot(h, this.heading(b, c)) > -0.5 && (!this.yards.has(key) || (yards && yards.has(key)));
+      return c != a && dot(h, this.heading(b, c)) > -0.5 && !this.closed.has(key) && (!this.yards.has(key) || (yards && yards.has(key)));
     });
   }
 
@@ -141,7 +142,7 @@ class Navigator {
     this.roadWidth = roadWidth;
     this.visits = new Map();
     // start somewhere halfway a long straight road
-    const long = map.edges.filter(([x, y]) => map.length(x, y) > 400 && !map.yards.has(RoadMap.key(x, y)) && map.drives(x, y) && map.drives(y, x));
+    const long = map.edges.filter(([x, y]) => map.length(x, y) > 400 && !map.yards.has(RoadMap.key(x, y)) && !map.closed.has(RoadMap.key(x, y)) && map.drives(x, y) && map.drives(y, x));
     let [a, b] = first || long[Math.floor(Math.random() * long.length)];
     if (!first && Math.random() < 0.5) [a, b] = [b, a];
     this.route = [a, b];
@@ -180,6 +181,7 @@ class Navigator {
         }
       }
       let exits = map.exits(a, b);
+      if (!exits.length) exits = map.next.get(b).filter((c) => c != a && !map.yards.has(RoadMap.key(b, c)) && !map.closed.has(RoadMap.key(b, c)));
       if (!exits.length) exits = map.next.get(b).filter((c) => c != a && !map.yards.has(RoadMap.key(b, c)));
       if (!exits.length) exits = map.next.get(b).filter((c) => c != a);
       // random, but roads it has seen less often are more likely

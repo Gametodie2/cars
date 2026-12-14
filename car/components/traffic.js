@@ -44,6 +44,15 @@ class Junctions {
       (!ring || !cars.some((c) => c != car && Math.abs(c.speed) > 0.2 && distance(c, p) < 420 && c.nav.ahead(c).some((o) => o.j == next.j && o.from != next.from && o.away < 240 && o.away > -40)));
     const now = this.busy.get(next.j);
     if (now && now.cars.has(car)) return;
+    // with the siren on: it goes, as soon as nobody is crossing right in front of it
+    if (car.emergency && car.emergency.siren) {
+      const crossing = cars.some((c) => c != car && distance(c, p) < 130 && Math.abs(c.speed) > 0.3 && Math.cos(c.angle - car.angle) < 0.7);
+      if (!crossing) {
+        if (now) now.cars.add(car);
+        else this.busy.set(next.j, { from: next.from, cars: new Set([car]) });
+        return;
+      }
+    }
     // behind another car: only with enough room not to have to stop halfway
     // whoever has it stands waiting for the next junction: no use waiting for each other
     const jam = now && car.still > 150 && [...now.cars].every((c) => c.wait != null && Math.abs(c.speed) < 0.05);
@@ -140,6 +149,7 @@ class Town {
     this.stops = [...new Set(this.lines.flatMap((l) => l.stops))];
     this.lights = new SmartLights(world.markings);
     this.cars = [];
+    this.crashes = []; // when (step) each crash happened
     const footpaths = new Footpaths(world);
     // what people had better walk around
     footpaths.posts = [
@@ -192,7 +202,18 @@ class Town {
   }
 
   // a new car somewhere with nobody near
-  add(color, info, truck = false, line = null) {
+  static EMERGENCY = {
+    ambulance: { color: "#f4f4f2", name: "Ambulance" },
+    police: { color: "#24439c", name: "Police car" },
+    fire: { color: "#d7261e", name: "Fire engine" },
+  };
+  // (gas: never below 1, or a car could not get past its own friction)
+  static STYLES = { calm: { speed: 0.9, gas: 1 }, normal: { speed: 1, gas: 1 }, sporty: { speed: 1, gas: 1.15 } }; // (faster than the limit: the brains brake too late for red)
+
+  /* `emergency`: ambulance, police or fire: with the siren on it may go through red, and the
+     others make way for it */
+  add(color, info, truck = false, line = null, emergency = null) {
+    if (emergency) color = Town.EMERGENCY[emergency].color;
     for (let i = 0; i < 80; i++) {
       const others = this.cars.map((c) => c.nav.delivery).filter(Boolean);
       const job = line ? new BusRide(line) : truck ? new Delivery(this.depots, others) : null;
@@ -207,6 +228,17 @@ class Town {
         while (inputs.length > 20) inputs.pop(), weights.pop();
       }
       Object.assign(car, { nav, info, color: line ? line.color : color, truck, bus: line, still: 0, downtime: 0, level: 0, gone: 0 });
+      if (emergency) {
+        car.emergency = { kind: emergency, siren: Math.random() < 0.5, timer: 60 * (10 + Math.random() * 30) };
+        car.maxSpeed *= 1.1;
+        car.acceleration *= 1.15;
+      } else if (!truck && !line) {
+        // not everybody drives the same
+        const r = Math.random();
+        car.style = r < 0.25 ? "calm" : r < 0.78 ? "normal" : "sporty";
+        car.maxSpeed *= Town.STYLES[car.style].speed;
+        car.acceleration *= Town.STYLES[car.style].gas;
+      }
       if (truck || line) car.trailer = new Trailer(car); // a bus bends in the middle
       this.cars.push(car);
       return car;
@@ -235,8 +267,8 @@ class Town {
       around.push({ c, ahead: -dx * sin - dy * cos, right: dx * cos - dy * sin });
     }
     if (!nav.pass) {
-      if (car.truck || car.bus || left < 2200 || !car.eyes.carHit || car.eyes.carHit.away > 330 || car.eyes.limit < 120) return;
-      const slow = around.find(({ ahead, right, c }) => ahead > 60 && ahead < 420 && Math.abs(right) < 45 && c.speed < 2.6);
+      if (car.truck || car.bus || car.style == "calm" || left < (car.style == "sporty" ? 1600 : 2200) || !car.eyes.carHit || car.eyes.carHit.away > 330 || car.eyes.limit < 120) return;
+      const slow = around.find(({ ahead, right, c }) => ahead > 60 && ahead < 420 && Math.abs(right) < 45 && c.speed < (car.style == "sporty" ? 2.8 : 2.6));
       const free = around.every(({ c, ahead, right }) => ahead > 450 || ahead < -420 || (!(c.nav.pass && c.nav.pass.on) && right > -30));
       if (!slow || !free) return;
       nav.overtake(car);
@@ -278,6 +310,30 @@ class Town {
     if (free) nav.changeLane(car, want);
   }
 
+  /* roadworks: close the road a - b (or open it again). Who was going to drive over it takes
+     another way; who is on it already drives on. Returns whether it is closed now. */
+  close(a, b) {
+    const key = RoadMap.key(a, b);
+    const { closed } = this.map;
+    if (closed.has(key)) {
+      closed.delete(key);
+      return false;
+    }
+    closed.add(key);
+    for (const car of this.cars) {
+      const { nav } = car;
+      const { route } = nav;
+      for (let i = nav.at + 2; i < route.length - 1; i++) {
+        if (RoadMap.key(route[i], route[i + 1]) != key) continue;
+        route.length = i + 1;
+        nav.todo = [];
+        if (nav.delivery && nav.delivery.replan) nav.delivery.replan();
+        break;
+      }
+    }
+    return true;
+  }
+
   remove(car) {
     this.junctions.forget(car);
     this.cars.splice(this.cars.indexOf(car), 1);
@@ -300,6 +356,8 @@ class Town {
     const traffic = [...this.cars, ...trailers];
     for (const p of this.people) p.update(traffic, this.#crowdAround(p));
     this.outdoors = this.people.filter((p) => !p.inside);
+    this.#sirens();
+    this.quiet ||= this.signs.filter((s) => s.kind != "light" && s.kind != "stop"); // what a siren may drive past
     for (const car of this.cars) {
       // off the road it thought it was on (it took another way at a junction): where is it?
       if (car.nav.lost(car)) car.nav.relocate(car);
@@ -319,11 +377,86 @@ class Town {
         car.bay = car.nav.bayAway(car);
         car.nav.delivery.update(car, car.bay);
       }
-      car.update(borders, (this.extra ? [...this.cars, this.extra] : this.cars).filter((c) => c != car && (c.level || 0) == car.level && distance(c, car) < 500).flatMap((c) => (c.trailer ? [c, c.trailer] : [c])), this.signs, this.outdoors);
+      // making way: stop, and a car with its siren on goes past (it and those cars don't bump)
+      if (car.yields) car.wait = Math.min(car.wait ?? Infinity, 30);
+      const siren = car.emergency && car.emergency.siren;
+      const others = (this.extra ? [...this.cars, this.extra] : this.cars).filter((c) => c != car && (c.level || 0) == car.level && distance(c, car) < 500 && c != car.ghost && c.ghost != car);
+      car.update(borders, others.flatMap((c) => (c.trailer ? [c, c.trailer] : [c])), siren ? this.quiet : this.signs, this.outdoors);
+      // with the siren on, through a junction: carefully, the others may not have seen it
+      if (siren && car.next && car.next.away < 220 && car.next.away > -40) car.speed = Math.min(car.speed, 1.1);
       if (car.trailer) car.trailer.update();
       car.gone += car.speed;
       car.still = Math.abs(car.speed) < 0.05 ? car.still + 1 : 0;
       if (car.damaged) car.downtime++;
+      if (car.damaged && !car.counted) {
+        car.counted = true;
+        this.crashes.push(this.time);
+      }
     }
+    this.time = (this.time || 0) + 1;
+    if (this.time % 10 == 0) this.#measure();
+  }
+
+  /* ---- the sirens: on for a while (on its way somewhere), then off again ---- */
+
+  #sirens() {
+    const loud = [];
+    for (const e of this.cars) {
+      if (!e.emergency) continue;
+      const em = e.emergency;
+      if (--em.timer <= 0) {
+        em.siren = !em.siren;
+        em.timer = 60 * (em.siren ? 30 + Math.random() * 25 : 35 + Math.random() * 50);
+      }
+      if (em.siren && !e.damaged) loud.push(e);
+      em.passing = false;
+    }
+    for (const c of this.cars) {
+      c.yields = null;
+      // (passing through each other: until they are apart again)
+      if (c.ghost && (distance(c, c.ghost) > 90 || !this.cars.includes(c.ghost))) c.ghost = null;
+    }
+    if (!loud.length) return;
+    for (const c of this.cars) {
+      if (c.emergency || c.damaged) continue;
+      for (const e of loud) {
+        const d = distance(c, e);
+        if (d > 360 || (c.level || 0) != (e.level || 0)) continue;
+        // in front of it, the same way or coming towards it: behind it, you just carry on
+        const ahead = (c.x - e.x) * -Math.sin(e.angle) + (c.y - e.y) * -Math.cos(e.angle);
+        if (ahead < -30) continue;
+        c.yields = e;
+        if (d < 140) c.ghost = e;
+        if (ahead < 160 && Math.cos(c.angle - e.angle) > 0.5) e.emergency.passing = true;
+        break;
+      }
+    }
+  }
+
+  /* ---- how the traffic flows: per piece of road, how fast the cars go compared to the limit ---- */
+
+  #measure() {
+    this.heat ||= new Map();
+    for (const h of this.heat.values()) h.flow += (1 - h.flow) * 0.004; // nobody there: it clears up again
+    for (const car of this.cars) {
+      if (car.truck || car.bus) continue;
+      const key = car.nav.piece;
+      const limit = (car.eyes.limit || 50) / 36; // px per step
+      const flow = Math.min(1.1, Math.abs(car.speed) / limit);
+      const h = this.heat.get(key) || { flow: 1 };
+      h.flow += (flow - h.flow) * (car.damaged ? 0.2 : 0.06);
+      this.heat.set(key, h);
+    }
+  }
+
+  // a few numbers about the town, now
+  stats() {
+    const moving = this.cars.filter((c) => !c.damaged);
+    const kmh = moving.reduce((s, c) => s + Math.abs(c.speed) * 36, 0) / (moving.length || 1);
+    const waiting = moving.filter((c) => Math.abs(c.speed) < 0.1).length / (moving.length || 1);
+    const crashes = this.crashes.filter((t) => this.time - t < 60 * 300).length;
+    const walks = Person.trips.slice(-40);
+    const walk = walks.length ? walks.reduce((s, t) => s + t, 0) / walks.length / 60 : null;
+    return { kmh, waiting, crashes, walk, sirens: this.cars.filter((c) => c.emergency && c.emergency.siren).length };
   }
 }

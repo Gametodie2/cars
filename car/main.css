@@ -103,7 +103,60 @@ body.narrow #dashboardCanvas {
   top: 12px;
   z-index: 2;
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: calc(100vw - 230px);
+}
+#viewButtons .group {
+  display: flex;
+  border-radius: 999px;
+  overflow: hidden;
+  gap: 1px;
+}
+#viewButtons .group button {
+  border-radius: 0;
+  padding: 8px 10px;
+}
+#viewButtons button[aria-pressed="true"] {
+  background: #1c6b46;
+}
+body.works canvas#carCanvas {
+  cursor: crosshair;
+}
+#numbers {
+  position: absolute;
+  right: 24px;
+  top: 196px;
+  z-index: 2;
+  width: 210px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(16, 18, 24, 0.9);
+  color: #fff;
+  font: 500 13px/1.35 system-ui, sans-serif;
+}
+#numbers h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+#numbers dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 3px 10px;
+  margin: 0;
+}
+#numbers dt {
+  color: #aab2bd;
+}
+#numbers dd {
+  margin: 0;
+  text-align: right;
+  color: #ffc857;
+  font-variant-numeric: tabular-nums;
+}
+body.old #numbers {
+  display: none;
 }
 #viewButtons button {
   margin: 0;

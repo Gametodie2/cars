@@ -193,6 +193,7 @@ class TownRenderer {
   // ctx is already set up by the viewport: 1 unit = 1 px of the world
   draw(ctx, viewport, { cars, people, bestCar, dpr, railway }) {
     const { zoom } = viewport;
+    this.zoom = zoom;
     const eye = scale(viewport.getOffset(), -1);
     const w = (ctx.canvas.width / dpr / 2) * zoom;
     const h = (ctx.canvas.height / dpr / 2) * zoom;
@@ -220,6 +221,7 @@ class TownRenderer {
     this.#drawRoads(ctx, seen);
     this.#drawIslands(ctx, near);
     this.motorway.draw(ctx);
+    if (this.heat) this.#drawHeat(ctx, near);
     if (railway) this.rails.drawCrossings(ctx, railway, near);
     this.trucks.drawBays(ctx, near);
     this.tunnels.look(bestCar);
@@ -235,6 +237,7 @@ class TownRenderer {
     this.motorway.drawBridges(ctx, near);
     for (const c of visible.cars) if (c.above) this.#drawCar(ctx, c);
     for (const m of visible.markings) if (m.drawAbove) m.drawAbove(ctx);
+    if (this.map && this.map.closed.size) this.#drawRoadworks(ctx, near);
     for (const c of visible.cars) if (c.truck) this.trucks.drawBusy(ctx, c);
     this.buses.drawStops(ctx, this.stops, near);
     this.trucks.drawDepots(ctx, near, eye);
@@ -330,6 +333,60 @@ class TownRenderer {
     lines(this.lanes);
     ctx.setLineDash([]);
     this.downtown.drawLines(ctx);
+  }
+
+  /* the traffic flow over the roads: green where the cars drive as fast as they may, red where
+     they stand still. `this.heat`: piece of road -> { flow } (Town) */
+  #drawHeat(ctx, near) {
+    const { map, heat } = this;
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(24, 9 * (this.zoom || 1)); // still easy to see from far away
+    ctx.globalAlpha = 0.6;
+    for (const [key, { flow }] of heat) {
+      const [a, b] = key.split(",").map(Number);
+      const p = map.points[a];
+      const q = map.points[b];
+      if (!p || !q || (!near(p, 400) && !near(q, 400))) continue;
+      const f = Math.max(0, Math.min(1, flow));
+      ctx.strokeStyle = `hsl(${Math.round(f * 120)}, 85%, 48%)`;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // a closed road: red and white barriers across both ends, and cones along it
+  #drawRoadworks(ctx, near) {
+    const { map } = this;
+    for (const key of map.closed) {
+      const [a, b] = key.split(",").map(Number);
+      const p = map.points[a];
+      const q = map.points[b];
+      if (!near(p, 300) && !near(q, 300)) continue;
+      const h = normalize(subtract(q, p));
+      const n = { x: -h.y, y: h.x };
+      const len = distance(p, q);
+      for (const [o, s] of [[p, 1], [q, -1]]) {
+        const c = add(o, scale(h, s * Math.min(70, len / 3)));
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(Math.atan2(n.y, n.x));
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(-46, -5, 92, 10);
+        ctx.fillStyle = "#e0261b";
+        for (let x = -46; x < 46; x += 23) ctx.fillRect(x, -5, 11.5, 10);
+        ctx.restore();
+      }
+      ctx.fillStyle = "#ff7a1a";
+      for (let d = 110; d < len - 100; d += 70) {
+        const c = add(add(p, scale(h, d)), scale(n, 22));
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // the middle of a roundabout: a kerb, grass and a ring of flowers
@@ -489,6 +546,23 @@ class TownRenderer {
     for (const s of [-1, 1]) {
       if (car.offGas > 5 && !car.trailer) lamp(s * (w - 7), h - 2, "255, 42, 42", 15);
       if (this.daylight.dark > 0.3 && !car.damaged) lamp(s * (w - 7), -h + 4, "255, 244, 214", 10);
+    }
+    if (car.emergency) {
+      // the light bar on the roof: blue (and red for the fire engine), flashing with the siren on
+      ctx.fillStyle = "#1b1e24";
+      ctx.fillRect(-w + 5, -4, w * 2 - 10, 8);
+      const on = car.emergency.siren && !car.damaged;
+      const flip = Math.floor(performance.now() / 140) % 2;
+      const other = car.emergency.kind == "fire" ? "255, 40, 40" : "40, 110, 255";
+      if (on) lamp(flip ? -w + 9 : w - 9, 0, flip ? "40, 110, 255" : other, 26);
+      else for (const s of [-1, 1]) {
+        ctx.fillStyle = s < 0 ? "#3a64c8" : car.emergency.kind == "fire" ? "#b83a3a" : "#3a64c8";
+        ctx.fillRect(s < 0 ? -w + 5 : w - 12, -3, 7, 6);
+      }
+      if (car.emergency.kind == "ambulance") {
+        ctx.fillStyle = "#e0261b";
+        ctx.fillRect(-w + 2, h - 18, w * 2 - 4, 5);
+      }
     }
     if (car.signal && Car.blink()) {
       const x = car.signal == "left" ? -w + 4 : w - 4;

@@ -246,6 +246,7 @@ class Person {
   static STYLES = ["short", "long", "bun", "cap", "bald"];
 
   static KMH = 1 / 36; // px per step for 1 km/h, the same scale as the cars' speedometer
+  static trips = []; // how many steps each walk took, for the numbers about the town
 
   constructor(footpaths, brain, profile = null, leader = null) {
     this.who = profile || Citizens.make();
@@ -449,6 +450,8 @@ class Person {
     if (gap > 30) return;
     this.inside = Math.round(60 * (trip.place == "the park" ? 4 + Math.random() * 6 : 8 + Math.random() * 20));
     this.visited = trip.place;
+    Person.trips.push(this.walked);
+    if (Person.trips.length > 200) Person.trips.shift();
   }
 
   // what it is doing, in words

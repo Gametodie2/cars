@@ -171,6 +171,30 @@ class CitySound {
       this.#at(v.filter.frequency, 200 + speed * 120);
       this.#at(v.pan.pan, Math.max(-1, Math.min(1, (o.c.x - eye.x) / (width / 2))), 0.1);
     });
+    // a siren: the nearest emergency vehicle with its siren on, two tones going up and down
+    const siren = close.find((o) => o.c.emergency && o.c.emergency.siren && !o.c.damaged);
+    if (siren && !this.siren) {
+      const o = this.ctx.createOscillator();
+      o.type = "triangle";
+      const g = this.ctx.createGain();
+      g.gain.value = 0;
+      const p = this.ctx.createStereoPanner();
+      o.connect(g).connect(p).connect(this.master);
+      o.start();
+      this.siren = { o, g, p, t: 0 };
+    }
+    if (this.siren) {
+      const s = this.siren;
+      s.t += seconds;
+      const loud = siren ? 0.07 * Math.max(0, 1 - siren.d / (width * 0.8)) * (0.4 + near * 0.6) : 0;
+      this.#at(s.g.gain, loud, 0.3);
+      if (siren) {
+        const police = siren.c.emergency.kind == "police";
+        const f = police ? 700 + 350 * (0.5 + 0.5 * Math.sin(s.t * 5)) : Math.floor(s.t / 0.6) % 2 ? 660 : 880;
+        this.#at(s.o.frequency, f, 0.03);
+        this.#at(s.p.pan, Math.max(-1, Math.min(1, (siren.c.x - eye.x) / (width / 2))), 0.1);
+      }
+    }
     // a horn when somebody has been stuck behind another car for a while, near you
     for (const { c, d } of close.slice(0, 8)) {
       if (c.still == 400 && c.eyes && c.eyes.carHit && Math.random() < 0.5) this.honk((c.x - eye.x) / (width / 2), Math.max(0.2, 1 - d / width) * near);

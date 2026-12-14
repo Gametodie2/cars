@@ -26,6 +26,7 @@ class ProfileCard {
   static driverOf(car) {
     car.driver ||= Citizens.make(Math.random() < 0.85 ? "adult" : "senior");
     if (car.truck || car.bus) car.driver.job = car.bus ? "Bus driver" : "Truck driver";
+    if (car.emergency) car.driver.job = { ambulance: "Paramedic", police: "Police officer", fire: "Firefighter" }[car.emergency.kind];
     return car.driver;
   }
 
@@ -49,11 +50,13 @@ class ProfileCard {
       const family = subject.leader ? [subject.leader] : town.people.filter((p) => p.leader == subject);
       if (family.length) rows.push([subject.leader ? "With" : "Children", family.map((p) => `${p.who.first} (${p.who.age})`).join(", ")]);
     } else {
-      const kind = subject.bus ? `Bus, line ${subject.bus.number}` : subject.truck ? "Truck" : subject == world.player ? "Your car" : "Car";
+      const kind = subject.bus ? `Bus, line ${subject.bus.number}` : subject.truck ? "Truck" : subject == world.player ? "Your car" : subject.emergency ? Town.EMERGENCY[subject.emergency.kind].name : "Car";
       rows.push(["Vehicle", kind]);
+      if (subject.emergency) rows.push(["Siren", subject.emergency.siren ? "On: the others make way" : "Off"]);
+      if (subject.style) rows.push(["Drives", { calm: "Calmly", normal: "Normally", sporty: "Sporty: overtakes sooner" }[subject.style]]);
       rows.push(["Now", BrainPanel.says(subject)]);
       rows.push(["Speed", `${Math.round(Math.abs(subject.speed) * 36)} km/h`]);
-      if (!subject.bus && !subject.truck && !subject.player) rows.push(["Mood", who.mood]);
+      if (!subject.bus && !subject.truck && !subject.player && !subject.emergency) rows.push(["Mood", who.mood]);
     }
     this.name.textContent = subject.player ? "You" : `${who.first} ${who.last}`;
     this.about.textContent = subject.player ? "W A S D or the arrow keys to drive" : `${who.age} · ${sex} · ${who.job}`;
