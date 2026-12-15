@@ -19,7 +19,7 @@ function layout() {
   document.body.classList.toggle("narrow", narrow);
   // every canvas at the screen's own resolution, so it all stays sharp
   const dpr = DPR();
-  const fit = (canvas, w, h) => {
+  const fit = (canvas, w, h, dpr) => {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     canvas.style.width = w + "px";
@@ -27,8 +27,9 @@ function layout() {
   };
   const w = window.innerWidth - (OLD && !narrow ? 330 : 0);
   const h = window.innerHeight;
-  fit(networkCanvas, OLD && !narrow ? 300 : 0, h);
-  fit(carCanvas, w, h);
+  const townDpr = OLD ? 1 : settings.townDpr(w, h);
+  fit(networkCanvas, OLD && !narrow ? 300 : 0, h, dpr);
+  fit(carCanvas, w, h, townDpr);
   // the speedometer: on a phone a third of the narrow side at most
   const hud = narrow ? Math.max(110, Math.min(170, Math.round(window.innerHeight * 0.26), Math.round(Math.min(window.innerWidth, window.innerHeight) * 0.34))) : 240;
   document.body.style.setProperty("--hud", hud + "px");
@@ -37,7 +38,7 @@ function layout() {
   dashboardCanvas.empty = true; // a new size wipes it: draw it again
   if (viewport) {
     viewport.center = new Point(w / 2, h / 2);
-    viewport.dpr = dpr;
+    viewport.dpr = townDpr;
   }
 }
 layout();
@@ -623,7 +624,18 @@ function drawFrame(time, seconds) {
 // frames with little work means something else is slow (graphics card, browser, remote desktop)
 const stats = document.getElementById("stats");
 const fpsButton = document.getElementById("fpsButton");
+// does the browser draw without the graphics card? (hardware acceleration off: nothing can be smooth then)
+let noCard = null;
+function drawsWithoutCard() {
+  const gl = document.createElement("canvas").getContext("webgl");
+  if (!gl) return true;
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension("WEBGL_lose_context")?.loseContext(); // (only needed for the question)
+  return /swiftshader|basic render|llvmpipe|software/i.test(name);
+}
 function showFps(on) {
+  if (on) noCard ??= drawsWithoutCard();
   stats.hidden = !on;
   if (on) stats.textContent = "measuring...";
   fpsButton.setAttribute("aria-pressed", on);
@@ -640,7 +652,7 @@ function measure(time, work) {
   if (!stats.hidden) {
     const fps = (tally.frames * 1000) / (time - tally.from);
     const view = OLD ? "old" : "new";
-    stats.textContent = `${view}  ${fps.toFixed(0)} fps  ${(tally.work / tally.frames).toFixed(2)} ms work  slowest frame ${tally.worst.toFixed(0)} ms  ${OLD ? "" : settings.level} ${carCanvas.width}x${carCanvas.height}`;
+    stats.textContent = `${view}  ${fps.toFixed(0)} fps  ${(tally.work / tally.frames).toFixed(2)} ms work  slowest frame ${tally.worst.toFixed(0)} ms  ${OLD ? "" : settings.level} ${carCanvas.width}x${carCanvas.height}${noCard ? "  NO GRAPHICS CARD: turn on hardware acceleration in the browser" : ""}`;
   }
   Object.assign(tally, { from: time, frames: 0, work: 0, worst: 0 });
 }
