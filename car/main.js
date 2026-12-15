@@ -280,6 +280,7 @@ window.addEventListener("keydown", (e) => {
   if (key == "x") toggleWorks();
   if (key == "e") sendEmergency();
   if (key == "t") toggleNumbers();
+  if (key == "p") showFps(stats.hidden);
 });
 // in the free camera the keys move the view, when you are not driving
 const panKeys = new Set();
@@ -618,20 +619,30 @@ function drawFrame(time, seconds) {
   }
 }
 
-// ?stats: how fast it runs
+// ?stats, or the FPS button: how fast it runs. "work" is what the town itself needs for a frame; few
+// frames with little work means something else is slow (graphics card, browser, remote desktop)
 const stats = document.getElementById("stats");
-stats.hidden = !params.has("stats");
-const tally = { from: 0, frames: 0, work: 0 };
+const fpsButton = document.getElementById("fpsButton");
+function showFps(on) {
+  stats.hidden = !on;
+  if (on) stats.textContent = "measuring...";
+  fpsButton.setAttribute("aria-pressed", on);
+}
+showFps(params.has("stats"));
+fpsButton.addEventListener("click", () => showFps(stats.hidden));
+const tally = { from: 0, frames: 0, work: 0, last: 0, worst: 0 };
 function measure(time, work) {
   tally.frames++;
   tally.work += work;
+  if (tally.last) tally.worst = Math.max(tally.worst, time - tally.last);
+  tally.last = time;
   if (time - tally.from < 500) return;
   if (!stats.hidden) {
     const fps = (tally.frames * 1000) / (time - tally.from);
     const view = OLD ? "old" : "new";
-    stats.textContent = `${view}  ${fps.toFixed(0)} fps  ${(tally.work / tally.frames).toFixed(2)} ms per frame`;
+    stats.textContent = `${view}  ${fps.toFixed(0)} fps  ${(tally.work / tally.frames).toFixed(2)} ms work  slowest frame ${tally.worst.toFixed(0)} ms  ${OLD ? "" : settings.level} ${carCanvas.width}x${carCanvas.height}`;
   }
-  Object.assign(tally, { from: time, frames: 0, work: 0 });
+  Object.assign(tally, { from: time, frames: 0, work: 0, worst: 0 });
 }
 
 requestAnimationFrame(animate);

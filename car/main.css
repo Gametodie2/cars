@@ -671,8 +671,7 @@ body.moreOpen #more button[aria-pressed="true"] {
 body.idle #viewButtons,
 body.idle #profile,
 body.idle #brain,
-body.idle #numbers,
-body.idle #stats {
+body.idle #numbers {
   opacity: 0;
   pointer-events: none;
 }
