@@ -113,7 +113,7 @@ if (!OLD) {
   town.life = new Life(world, roadMap, town, daylight, COLORS);
   town.accidents = new Crashes(world, roadMap, town, replace);
   renderer.life.life = town.life;
-  town.sites = new Sites(world.sites, town);
+  town.sites = new Sites(world.sites, town, daylight);
   town.farms = new Farms(world, town, daylight, weather);
 }
 // what to do while you drive yourself, and your own car (game.js)
@@ -392,7 +392,15 @@ function follow(car, keep = false) {
 }
 let zoomTo = null;
 let zoomBefore = 1;
-carCanvas.addEventListener("wheel", () => (zoomTo = null), { passive: true });
+let zoomPace = 5; // how fast it gets there
+// the wheel: glides to the new zoom instead of jumping, and twice as far when you turn twice as much
+viewport.ownWheel = !OLD;
+carCanvas.addEventListener("wheel", (e) => {
+  if (OLD) return;
+  const turned = Math.max(-240, Math.min(240, e.deltaY * (e.deltaMode ? 33 : 1)));
+  zoomTo = Math.max(0.5, Math.min(5, (zoomTo ?? viewport.zoom) * Math.exp(turned * 0.0013)));
+  zoomPace = 13;
+}, { passive: true });
 
 // the car at a place in the world, or null; `reach` is how far off you may click
 function carAt(place, reach) {
@@ -529,11 +537,44 @@ function between(t) {
   const moved = movers().filter((o) => o.was);
   for (const o of moved) {
     keepPlace(o, "now");
-    for (const k of PLACE) if (o[k] !== undefined) o[k] = lerp(o.was[k], o[k], t);
+    const to = o.soft || o;
+    for (const k of PLACE) if (o[k] !== undefined) o[k] = lerp(o.was[k], to[k], t);
+  }
+  const trains = town.railway ? town.railway.trains.map((r) => [r, r.s, r.cars]) : [];
+  for (const [r] of trains) {
+    if (!r.speed) continue;
+    r.s -= r.dir * r.speed * (1 - t);
+    r.place();
   }
   return () => {
     for (const o of moved) for (const k of PLACE) o[k] = o.now[k];
+    for (const [r, s, cars] of trains) Object.assign(r, { s, cars });
   };
+}
+
+/* A network only knows gas or no gas, and steering all the way or not at all: in a bend a car turns in
+   jerks of a degree and a half. What you see is that with the springs and the tyres in between: the
+   same way, without the jerks. Call after every step: `soft` is where a car is drawn */
+const turned = (d) => Math.atan2(Math.sin(d), Math.cos(d));
+function settle(car) {
+  const aside = car.aside || 0;
+  for (const o of car.trailer ? [car, car.trailer] : [car]) {
+    // (to the side for a fire engine, or the fire engine itself: traffic.js)
+    const x = o.x + Math.cos(o.angle) * aside;
+    const y = o.y - Math.sin(o.angle) * aside;
+    const angle = o.angle - (car.lean || 0);
+    const p = o.soft;
+    if (!p || Math.hypot(x - p.x, y - p.y) > 45) {
+      o.soft = { x, y, angle };
+      o.was = { x, y, angle, heading: 0 };
+      continue;
+    }
+    Object.assign(o.was, p);
+    p.x += (x - p.x) * 0.35;
+    p.y += (y - p.y) * 0.35;
+    // (the same turn as the car itself, also after a whole turn round)
+    p.angle += turned(angle - p.angle) * 0.22;
+  }
 }
 
 /* ---- the tools: time, traffic flow, roadworks, emergencies, numbers ---- */
@@ -660,9 +701,10 @@ function animate(time) {
     // (paused: no steps, and everything stays where it is drawn now; 2x and 4x: more steps a frame)
     if (!clock.paused) behind = Math.min(behind + seconds * clock.speed, STEP * 4 * clock.speed);
     for (; behind >= STEP; behind -= STEP) {
-      for (const o of movers()) keepPlace(o, "was");
+      for (const p of town.people) keepPlace(p, "was");
       world.tickLights();
       step();
+      for (const car of allCars()) settle(car);
     }
     const passed = clock.paused ? 0 : seconds * clock.speed;
     daylight.update(passed);
@@ -685,8 +727,8 @@ function animate(time) {
 
 function drawFrame(time, seconds) {
   if (zoomTo != null) {
-    viewport.zoom += (zoomTo - viewport.zoom) * (1 - Math.exp(-seconds * 5));
-    if (Math.abs(zoomTo - viewport.zoom) < 0.01) [viewport.zoom, zoomTo] = [zoomTo, null];
+    viewport.zoom += (zoomTo - viewport.zoom) * (1 - Math.exp(-seconds * zoomPace));
+    if (Math.abs(zoomTo - viewport.zoom) < 0.004) [viewport.zoom, zoomTo, zoomPace] = [zoomTo, null, 5];
   }
   const left = Math.exp(-seconds * 6);
   glide.x *= left;
@@ -707,7 +749,7 @@ function drawFrame(time, seconds) {
     viewport.offset.y = -bestCar.y - glide.y;
   }
   const viewPoint = scale(viewport.getOffset(), -1);
-  viewport.reset(!OLD); // (the new town fills the whole screen by itself)
+  viewport.reset(!OLD, !OLD && Settings.withoutCard()); // (the new town fills the whole screen by itself)
   if (OLD) world.draw(carCtx, viewPoint, false);
   else renderer.draw(carCtx, viewport, { cars: allCars(), people: town.people, bestCar, dpr: viewport.dpr, railway: town.railway, senses: !!brainPanel && !brainPanel.panel.classList.contains("closed") });
   if (!OLD) {

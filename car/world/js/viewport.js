@@ -18,10 +18,11 @@ class Viewport {
     this.#addEventListeners();
   }
 
-  /* filled: the whole canvas will be painted over, so no need to wipe it; and the view is put on whole
-     canvas pixels (not while zooming). Then pictures as big as the screen can be put down as they are:
-     on half pixels every pixel has to be mixed from its neighbours, which is slow and blurry */
-  reset(filled = false) {
+  /* filled: the whole canvas will be painted over, so no need to wipe it.
+     whole: the view on whole canvas pixels (not while zooming). Only for computers without a graphics
+     card: pictures as big as the screen are put down faster that way, but everything moves in little
+     jumps: 1 pixel, 2 pixels, 1 pixel... */
+  reset(filled = false, whole = false) {
     this.ctx.restore();
     if (!filled) this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.ctx.save();
@@ -30,7 +31,7 @@ class Viewport {
     this.ctx.scale(1 / this.zoom, 1 / this.zoom);
     const offset = this.getOffset();
     this.ctx.translate(offset.x, offset.y);
-    if (filled && this.zoom == this.lastZoom) {
+    if (whole && this.zoom == this.lastZoom) {
       const m = this.ctx.getTransform();
       this.ctx.setTransform(m.a, 0, 0, m.d, Math.round(m.e), Math.round(m.f));
     }
@@ -87,6 +88,7 @@ class Viewport {
   }
 
   #handleMouseWheel(evt) {
+    if (this.ownWheel) return; // (main.js zooms by itself)
     const dir = Math.sign(evt.deltaY);
     const step = 0.1;
     this.zoom += dir * step;

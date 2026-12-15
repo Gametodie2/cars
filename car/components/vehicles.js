@@ -266,6 +266,19 @@ const Vehicles = (() => {
     return { x0 };
   }
   // a lorry's cab, its front at x
+  // a lorry with an open floor, and `n` pallets of bricks on it
+  function flatbed(g, o, c, n) {
+    tyres(g, 25, [-25, -15, 25], 8);
+    rr(g, -35, -12.5, 50, 25, 1, "#555b63");
+    rr(g, -33.5, -11.3, 46, 22.6, 0.5, "#95744d");
+    for (let x = -28; x < 12; x += 5.5) rr(g, x, -11.3, 0.6, 22.6, 0, "rgba(50, 34, 18, 0.35)");
+    rr(g, 12, -12.5, 3, 25, 0.8, c);
+    for (let k = 0; k < n; k++) rr(g, 0.5 - k * 11.3, -8.5, 10.5, 17, 1, "#b5542f");
+    cab(g, 35, 18, 25, c);
+    tailLamps(g, -35, 25, o);
+    blinkers(g, o, [33, -33], 25);
+  }
+
   function cab(g, x, L, W, col) {
     const w = W / 2;
     g.save();
@@ -501,6 +514,8 @@ const Vehicles = (() => {
       },
     },
     // for the building site (sites.js)
+    supply: { len: 70, wid: 25, draw: (g, o, c) => flatbed(g, o, c, 4) },
+    supplyEmpty: { len: 70, wid: 25, draw: (g, o, c) => flatbed(g, o, c, 0) },
     tipper: {
       len: 64,
       wid: 25,

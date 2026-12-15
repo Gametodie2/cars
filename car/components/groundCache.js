@@ -38,10 +38,13 @@ class GroundCache {
       fresh && k != 1 && !still && k > 0.6 && k < 1.7 &&
       this.x * k <= left && this.y * k <= top && (this.x + W + 2 * M) * k >= left + W && (this.y + H + 2 * M) * k >= top + H;
     if (!covers) {
-      const x = Math.round(left) - M;
-      const y = Math.round(top) - M;
+      // zooming out: a picture of a bit more than the screen, so the next frames can use it too
+      const wide = fresh && !still && k < 1 ? 0.72 : 1;
+      const x = Math.round((left + W / 2) * wide - W / 2) - M;
+      const y = Math.round((top + H / 2) * wide - H / 2) - M;
       const [dx, dy] = [x - this.x, y - this.y];
-      if (!fresh || k != 1 || Math.abs(dx) >= W || Math.abs(dy) >= H) this.#all(W, H, s, x, y, key);
+      if (wide < 1) this.#all(W, H, s * wide, x, y, key);
+      else if (!fresh || k != 1 || Math.abs(dx) >= W || Math.abs(dy) >= H) this.#all(W, H, s, x, y, key);
       else if (Math.abs(dx) >= this.step || Math.abs(dy) >= this.step) this.#move(x, y);
     }
     const z = s / this.s;

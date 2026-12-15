@@ -52,7 +52,7 @@ class ProfileCard {
       const family = subject.leader ? [subject.leader] : town.people.filter((p) => p.leader == subject);
       if (family.length) rows.push([subject.leader ? "With" : "Children", family.map((p) => `${p.who.first} (${p.who.age})`).join(", ")]);
     } else {
-      const kind = subject.bus ? `Bus, line ${subject.bus.number}` : subject.truck ? "Truck" : subject.towTruck ? "Tow truck" : subject.siteTruck ? { mixer: "Concrete mixer", milk: "Milk lorry" }[subject.model] || "Dump truck" : subject.model == "farmTractor" ? "Tractor" : subject == world.player ? "Your car" : subject.emergency ? Town.EMERGENCY[subject.emergency.kind].name : "Car";
+      const kind = subject.bus ? `Bus, line ${subject.bus.number}` : subject.truck ? "Truck" : subject.towTruck ? "Tow truck" : subject.siteTruck ? { mixer: "Concrete mixer", milk: "Milk lorry", supply: "Lorry with bricks", supplyEmpty: "Lorry" }[subject.model] || "Dump truck" : subject.model == "farmTractor" ? "Tractor" : subject == world.player ? "Your car" : subject.emergency ? Town.EMERGENCY[subject.emergency.kind].name : "Car";
       rows.push(["Vehicle", kind]);
       if (subject.emergency) rows.push(["Siren", subject.emergency.siren ? "On: the others make way" : "Off"]);
       if (subject.style) rows.push(["Drives", { calm: "Calmly", normal: "Normally", sporty: "Sporty: overtakes sooner" }[subject.style]]);

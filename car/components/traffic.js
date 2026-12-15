@@ -1,5 +1,6 @@
-/* Who goes first. A junction lets cars from one road through at a time: whoever is ready first, plus
-   the cars right behind it. A car at a red light isn't ready, nor is one that still has to stop at a
+/* Who goes first. A junction is for whoever is ready first, plus the cars right behind it and everybody
+   whose way does not touch theirs: straight on while somebody from the side road turns into the other
+   lane is fine. A car at a red light isn't ready, nor is one that still has to stop at a
    stop sign, so the through road goes before the side road. A car only gets told "others have the
    junction" and how far off its waiting line is; braking for that is up to its network. */
 class Junctions {
@@ -12,6 +13,36 @@ class Junctions {
   constructor(map) {
     this.map = map;
     this.busy = new Map(); // junction -> { from: the road they come from, cars: who may cross }
+  }
+
+  // the way a car takes over junction j: { from, to }
+  static #way(car, j) {
+    const { route, at } = car.nav;
+    for (let i = Math.max(1, at - 1); i < route.length - 1; i++) if (route[i] == j) return { from: route[i - 1], to: route[i + 1] };
+    return null;
+  }
+
+  /* do two ways over a junction stay clear of each other? Both are drawn as the curve a car drives,
+     from the right-hand lane to the right-hand lane */
+  #apart(j, a, b) {
+    if (!a || !b || a.to == b.to || this.map.big(j)) return false;
+    this.ways ||= new Map();
+    const key = [j, a.from, a.to, b.from, b.to].join();
+    if (!this.ways.has(key)) {
+      const [p, q] = [a, b].map(({ from, to }) => {
+        const { map } = this;
+        const m = map.points[j];
+        const lane = (h, along) => add(add(m, scale(h, along)), scale(new Point(-h.y, h.x), LANE_OFFSET));
+        const [i, o] = [map.heading(from, j), map.heading(j, to)];
+        const [s, e] = [lane(i, -62), lane(o, 62)];
+        const [c, d] = [lane(i, -14), lane(o, 14)];
+        const dots = [130, 110, 90, 74].map((x) => lane(i, -x));
+        for (let t = 0; t <= 1; t += 0.1) dots.push(lerp2D(lerp2D(lerp2D(s, c, t), lerp2D(c, d, t), t), lerp2D(lerp2D(c, d, t), lerp2D(d, e, t), t), t));
+        return [...dots, ...[74, 90, 110, 130].map((x) => lane(o, x))];
+      });
+      this.ways.set(key, p.every((x) => q.every((y) => distance(x, y) > 38)));
+    }
+    return this.ways.get(key);
   }
 
   // call for every car, once per frame
@@ -56,7 +87,14 @@ class Junctions {
     // behind another car: only with enough room not to have to stop halfway
     // whoever has it stands waiting for the next junction: no use waiting for each other
     const jam = now && car.still > 150 && [...now.cars].every((c) => c.wait != null && Math.abs(c.speed) < 0.05);
-    const follow = now && now.from == next.from && [...now.cars].every((c) => distance(c, car) > Junctions.GAP || (car.wide && c.wide && c.nav.lane != nav.lane)); // (or next to it, in the other lane)
+    // (or next to it, in the other lane; or on a way that has nothing to do with this one)
+    const mine = now && Junctions.#way(car, next.j);
+    const follow = now && [...now.cars].every((c) => {
+      const way = Junctions.#way(c, next.j);
+      if (way ? way.from == next.from : now.from == next.from) return distance(c, car) > Junctions.GAP || (car.wide && c.wide && c.nav.lane != nav.lane);
+      // (a lorry with a trailer needs all the room there is to turn)
+      return !merge && !ring && !c.trailer && !car.trailer && !c.damaged && this.#apart(next.j, mine, way);
+    });
     if ((!now || follow || jam) && clear && this.#ready(car, next.away) && (merge || ring || car.still > 2400 || this.#room(car, next, pos, cars))) {
       if (now) now.cars.add(car);
       else this.busy.set(next.j, { from: next.from, cars: new Set([car]) });
@@ -104,7 +142,9 @@ class Junctions {
   #release(j, car) {
     const { cars } = this.busy.get(j);
     cars.delete(car);
-    if (!cars.size) this.busy.delete(j);
+    if (!cars.size) return void this.busy.delete(j);
+    const way = Junctions.#way([...cars][0], j);
+    if (way) this.busy.get(j).from = way.from;
   }
 
   #ready(car, away) {
@@ -619,6 +659,7 @@ class Town {
       // (passing through each other: until they are apart again)
       if (c.ghost && (distance(c, c.ghost) > 90 || !all.includes(c.ghost))) c.ghost = null;
     }
+    this.#aside(loud);
     if (!loud.length) return;
     for (const c of this.cars) {
       if (c.emergency || c.damaged) continue;
@@ -628,11 +669,48 @@ class Town {
         // in front of it, the same way or coming towards it: behind it, you just carry on
         const ahead = (c.x - e.x) * -Math.sin(e.angle) + (c.y - e.y) * -Math.cos(e.angle);
         if (ahead < -30) continue;
+        // across its way on a junction: drive on and get off it
+        const across = Math.abs(Math.cos(c.angle - e.angle)) < 0.75;
+        if (across && c.still < 240 && c.next && Math.abs(c.next.away) < 80) continue;
         c.yields = e;
-        if (d < 140) c.ghost = e;
+        // it passes next to them (#aside), so they don't bump; only who stands across its way for long is let through
+        if (d < 140 && (!across || c.still > 240)) c.ghost = e;
         if (ahead < 160 && Math.cos(c.angle - e.angle) > 0.5) e.emergency.passing = true;
         break;
       }
+    }
+  }
+
+  /* Room for the siren: the others go to the side of the road as far as they can while they roll, and it
+     goes over the middle, or past them on the other side when nobody comes from there. The network keeps
+     driving in its lane; `aside` is how far to the right of that the car really is (drawn: main.js) */
+  #aside(loud) {
+    for (const c of this.cars) {
+      let want = 0;
+      if (loud.includes(c)) {
+        const sin = Math.sin(c.angle);
+        const cos = Math.cos(c.angle);
+        let [same, against] = [false, false];
+        for (const o of this.cars) {
+          if (o == c || o.glide || (o.level || 0) != (c.level || 0) || Math.abs(o.x - c.x) > 420 || Math.abs(o.y - c.y) > 420) continue;
+          const [dx, dy] = [o.x - c.x, o.y - c.y];
+          const ahead = -dx * sin - dy * cos;
+          const right = dx * cos - dy * sin;
+          const way = Math.cos(o.angle - c.angle);
+          if (way > 0.6 && ahead > -110 && ahead < 300 && Math.abs(right) < 40) same = true;
+          if (way < -0.6 && ahead > -110 && ahead < 420 && right < 0 && right > -95) against = true;
+        }
+        if (same) want = against || c.fast ? -28 : -42;
+      } else if (c.yields && Math.abs(Math.cos(c.angle - c.yields.angle)) > 0.6) want = c.truck || c.bus ? 7 : 13;
+      const now = c.aside || 0;
+      if (want == now) {
+        c.lean = 0;
+        continue;
+      }
+      // only a car that rolls can go sideways
+      const step = Math.min(Math.abs(want - now), Math.min(0.5, Math.abs(c.speed) * 0.24)) * Math.sign(want - now);
+      c.aside = now + step;
+      c.lean = Math.abs(c.speed) > 0.1 ? Math.atan2(step, Math.abs(c.speed)) : 0;
     }
   }
 

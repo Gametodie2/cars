@@ -283,7 +283,7 @@ class TownRenderer {
       markings: this.markings.filter((m) => seen(m, 60)),
       lamps: this.lamps.filter((l) => near(l, 260)),
       cars: cars.filter((c) => near(c, 350)),
-      people: people.filter((p) => !p.inside && near(p, 30)),
+      people: people.filter((p) => !p.inside && p.place != "deck" && near(p, 30)),
     };
 
     // the colours of the traffic flow and the blue line of a truck go under what is painted on the road
@@ -297,7 +297,7 @@ class TownRenderer {
     this.scenery.drawGround(ctx, view, near, detail > 0);
     this.roadLayer.draw(ctx, sharp, detail + "," + this.flat, now);
     this.downtown.drawAlive(ctx, near);
-    this.sites.drawFlat(ctx, near);
+    this.sites.drawFlat(ctx, near, eye);
     this.farms.drawFlat(ctx, near, detail > 0 && zoom / dpr < 2.6);
     this.homes.drawParked(ctx, seen, this.quality.shadows ? this.daylight.shadow : null);
     this.life.drawParked(ctx, near);
