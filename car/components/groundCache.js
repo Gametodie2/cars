@@ -21,16 +21,17 @@ class GroundCache {
     this.lastS = 0;
   }
 
-  /* put the ground on `ctx`; s: canvas pixels per world unit, eye: the middle of the screen */
-  draw(ctx, eye, s, key, now) {
+  // put the ground on `ctx`, where its transform says; s: canvas pixels per world unit
+  draw(ctx, s, key, now) {
     const W = ctx.canvas.width;
     const H = ctx.canvas.height;
     const M = GroundCache.MARGIN;
     if (s != this.lastS) [this.lastS, this.zoomedAt] = [s, now];
     const fresh = this.canvas && this.key == key && this.w == W && this.h == H;
     const k = s / this.s; // how much bigger than the picture it has to be now
-    const left = eye.x * s - W / 2;
-    const top = eye.y * s - H / 2;
+    const { e, f } = ctx.getTransform();
+    const left = -e;
+    const top = -f;
     // while zooming: the picture there is, a bit bigger or smaller, as long as it fills the screen
     const still = now - this.zoomedAt > GroundCache.CALM;
     const covers =

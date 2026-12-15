@@ -280,9 +280,9 @@ class TownRenderer {
     const now = performance.now();
     const sharp = dpr / zoom;
     const { detail } = this.quality;
-    this.grassLayer.draw(ctx, eye, sharp, "" + detail, now);
+    this.grassLayer.draw(ctx, sharp, "" + detail, now);
     this.scenery.drawGround(ctx, view, near, detail > 0);
-    this.roadLayer.draw(ctx, eye, sharp, detail + "," + this.flat, now);
+    this.roadLayer.draw(ctx, sharp, detail + "," + this.flat, now);
     this.downtown.drawAlive(ctx, near);
     this.homes.drawParked(ctx, seen, this.quality.shadows ? this.daylight.shadow : null);
     if (this.heat) this.#drawHeat(ctx, near);
@@ -333,11 +333,19 @@ class TownRenderer {
       soft.addColorStop(1, "rgba(18, 28, 40, 0.32)");
       g.fillStyle = soft;
       g.fillRect(0, 0, v.width, v.height);
-      this.vignette = { canvas: v, w: width, h: height };
+      // kept as big as the screen: putting that down is much less work than stretching it every time
+      const full = document.createElement("canvas");
+      full.width = width;
+      full.height = height;
+      const big = full.getContext("2d");
+      big.drawImage(v, 0, 0, width, height);
+      full.addEventListener("contextrestored", () => (this.vignette = null));
+      if (this.vignette) this.vignette.canvas.width = 0;
+      this.vignette = { canvas: full, w: width, h: height };
     }
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.vignette.canvas, 0, 0, width, height);
+    ctx.drawImage(this.vignette.canvas, 0, 0);
     ctx.restore();
   }
 
@@ -995,11 +1003,23 @@ class TownRenderer {
     return (this.beam = c);
   }
 
-  /* The light on everything, as a small picture (a third of the size: it is blurry anyway): the
-     colour of the sky plus a spot for every lamp. It is multiplied with what is already drawn. */
+  /* The light on everything: the colour of the sky plus a spot for every lamp. It is multiplied with
+     what is already drawn. Normally a small picture (a third of the size: it is blurry anyway) that the
+     graphics card stretches. Without a card that stretching is the slowest thing of all, so then, once
+     the night stays the same, the light of the lamps is kept as a picture as big as the screen */
   #drawLight(ctx, visible, eye, zoom, dpr) {
     const { tint, dark } = this.daylight;
     if (Math.min(...tint) > 250) return;
+    const sky = `rgb(${tint})`;
+    const key = sky + dark;
+    const now = performance.now();
+    if (key != this.nightKey) [this.nightKey, this.nightFrom] = [key, now];
+    if (dark > 0.02 && now - this.nightFrom > 400 && Settings.withoutCard()) this.#keptLight(ctx, visible, dpr / zoom, sky, dark, key, now);
+    else this.#smallLight(ctx, visible, eye, zoom, dpr, sky, dark);
+    if (dark > 0.05) this.#drawLitThings(ctx, visible, dark);
+  }
+
+  #smallLight(ctx, visible, eye, zoom, dpr, sky, dark) {
     const SMALL = this.quality.light || 3; // (bigger: a smaller picture, for slower computers)
     const w = Math.ceil(ctx.canvas.width / dpr / SMALL);
     const h = Math.ceil(ctx.canvas.height / dpr / SMALL);
@@ -1007,7 +1027,6 @@ class TownRenderer {
     if (map.width != w || map.height != h) Object.assign(map, { width: w, height: h });
     const g = map.getContext("2d");
     const s = 1 / zoom / SMALL;
-    const sky = `rgb(${tint})`;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
     g.globalCompositeOperation = "source-over";
@@ -1015,38 +1034,73 @@ class TownRenderer {
     g.fillRect(0, 0, w, h);
     if (dark > 0.02) {
       g.setTransform(s, 0, 0, s, (ctx.canvas.width / dpr / SMALL) / 2 - eye.x * s, (ctx.canvas.height / dpr / SMALL) / 2 - eye.y * s);
-      g.globalCompositeOperation = "lighter";
-      g.globalAlpha = dark;
-      for (const l of visible.lamps) this.#spot(g, l.tip, "255, 205, 130", 215);
-      for (const c of visible.cars) {
-        if (c.damaged || this.tunnels.tunnels.some((t) => t.lit < 0.5 && t.holds(c))) continue;
-        g.save();
-        g.translate(c.x, c.y);
-        g.rotate(-c.angle);
-        g.drawImage(this.#headlights(), -180, -368, 360, 360);
-        g.restore();
-        this.#spot(g, c, "150, 160, 190", 55); // or you would lose the car itself in the dark
-      }
-      for (const t of this.tunnels.tunnels) {
-        g.globalAlpha = dark * t.lit;
-        if (t.lit > 0.05) for (let i = 2; i < t.line.length; i += 4) this.#spot(g, t.line[i], "255, 190, 110", 130);
-      }
-      // lamps shine on the ground, not on the roofs
-      g.globalCompositeOperation = "source-over";
-      g.globalAlpha = dark * 0.85;
-      for (const b of visible.items) {
-        if (!b.house) continue;
-        g.beginPath();
-        for (const { quad } of [...b.shape.walls, ...b.shape.roof]) TownRenderer.#outline(g, quad);
-        g.fill();
-      }
+      this.#lampLight(g, visible.lamps, dark);
+      this.#movingLight(g, visible, dark, sky);
     }
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalCompositeOperation = "multiply";
     ctx.drawImage(map, 0, 0, w * SMALL, h * SMALL);
     ctx.restore();
-    if (dark > 0.05) this.#drawLitThings(ctx, visible, dark);
+  }
+
+  #keptLight(ctx, visible, s, sky, dark, key, now) {
+    const { width, height } = ctx.canvas;
+    this.lampLayer ||= new GroundCache((g, view) => {
+      const { near } = TownRenderer.#inside(view);
+      g.fillStyle = this.night.sky;
+      g.fillRect(view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+      this.#lampLight(g, this.lamps.filter((l) => near(l.tip, 215)), this.night.dark);
+    }, true, 104);
+    this.night = { sky, dark };
+    const map = (this.nightMap ||= document.createElement("canvas"));
+    if (map.width != width || map.height != height) Object.assign(map, { width, height });
+    const g = map.getContext("2d", { alpha: false });
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = "source-over";
+    g.setTransform(ctx.getTransform());
+    this.lampLayer.draw(g, s, key, now);
+    this.#movingLight(g, visible, dark, sky);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = "multiply";
+    ctx.drawImage(map, 0, 0);
+    ctx.restore();
+  }
+
+  #lampLight(g, lamps, dark) {
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = dark;
+    for (const l of lamps) this.#spot(g, l.tip, "255, 205, 130", 215);
+  }
+
+  // headlights and tunnels, and the roofs that stay dark
+  #movingLight(g, visible, dark, sky) {
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = dark;
+    for (const c of visible.cars) {
+      if (c.damaged || this.tunnels.tunnels.some((t) => t.lit < 0.5 && t.holds(c))) continue;
+      g.save();
+      g.translate(c.x, c.y);
+      g.rotate(-c.angle);
+      g.drawImage(this.#headlights(), -180, -368, 360, 360);
+      g.restore();
+      this.#spot(g, c, "150, 160, 190", 55); // or you would lose the car itself in the dark
+    }
+    for (const t of this.tunnels.tunnels) {
+      g.globalAlpha = dark * t.lit;
+      if (t.lit > 0.05) for (let i = 2; i < t.line.length; i += 4) this.#spot(g, t.line[i], "255, 190, 110", 130);
+    }
+    // lamps shine on the ground, not on the roofs
+    g.globalCompositeOperation = "source-over";
+    g.globalAlpha = dark * 0.85;
+    g.fillStyle = sky;
+    for (const b of visible.items) {
+      if (!b.house) continue;
+      g.beginPath();
+      for (const { quad } of [...b.shape.walls, ...b.shape.roof]) TownRenderer.#outline(g, quad);
+      g.fill();
+    }
   }
 
   #spot(ctx, p, color, r) {

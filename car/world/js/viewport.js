@@ -18,15 +18,23 @@ class Viewport {
     this.#addEventListeners();
   }
 
-  reset() {
+  /* filled: the whole canvas will be painted over, so no need to wipe it; and the view is put on whole
+     canvas pixels (not while zooming). Then pictures as big as the screen can be put down as they are:
+     on half pixels every pixel has to be mixed from its neighbours, which is slow and blurry */
+  reset(filled = false) {
     this.ctx.restore();
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (!filled) this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.ctx.save();
     this.ctx.scale(this.dpr, this.dpr);
     this.ctx.translate(this.center.x, this.center.y);
     this.ctx.scale(1 / this.zoom, 1 / this.zoom);
     const offset = this.getOffset();
     this.ctx.translate(offset.x, offset.y);
+    if (filled && this.zoom == this.lastZoom) {
+      const m = this.ctx.getTransform();
+      this.ctx.setTransform(m.a, 0, 0, m.d, Math.round(m.e), Math.round(m.f));
+    }
+    this.lastZoom = this.zoom;
   }
 
   getMouse(evt, subtractDragOffset = false) {

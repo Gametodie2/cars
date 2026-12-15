@@ -5,13 +5,23 @@ class Settings {
   static PRESETS = {
     // resolution (canvas pixels per screen pixel, at most), shadows, detail of trees and houses,
     // lit windows at night, clouds and birds, how blurry the light at night may be, raindrops, and
-    // how many cars and people there are. pixels: the most the whole picture may have, because on a very
-    // wide screen the same resolution is a lot more work
-    low: { dpr: 0.75, pixels: 1.4e6, shadows: false, detail: 0, windows: false, sky: false, light: 5, rain: 120, cars: 16, people: 45 },
+    // how many cars and people there are.
+    low: { dpr: 0.75, shadows: false, detail: 0, windows: false, sky: false, light: 5, rain: 120, cars: 16, people: 45 },
     medium: { dpr: 1, shadows: true, detail: 1, windows: true, sky: true, light: 4, rain: 240, cars: 22, people: 80 },
     high: { dpr: 2, shadows: true, detail: 2, windows: true, sky: true, light: 3, rain: 400, cars: 26, people: 120 },
   };
   static ORDER = ["low", "medium", "high"];
+
+  // does the browser draw without the graphics card (hardware acceleration off)? Asked once
+  static withoutCard() {
+    if (this.noCard === undefined) {
+      const gl = document.createElement("canvas").getContext("webgl");
+      const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+      this.noCard = !gl || /swiftshader|basic render|llvmpipe|software/i.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+      gl?.getExtension("WEBGL_lose_context")?.loseContext(); // (only needed for the question)
+    }
+    return this.noCard;
+  }
 
   constructor() {
     let saved = {};
@@ -44,12 +54,10 @@ class Settings {
 
   // canvas pixels per css pixel
   dpr() {
-    return Math.min(window.devicePixelRatio || 1, this.preset.dpr);
-  }
-
-  // the same for the big picture of the town, w x h css pixels
-  townDpr(w, h) {
-    return Math.min(this.dpr(), Math.sqrt((this.preset.pixels || Infinity) / Math.max(1, w * h)));
+    // without a graphics card, stretching a smaller picture over the screen costs the browser more than
+    // the smaller picture saves: then never less than one to one
+    const most = Settings.withoutCard() ? Math.max(1, this.preset.dpr) : this.preset.dpr;
+    return Math.min(window.devicePixelRatio || 1, most);
   }
 
   /* call every frame with the time and how long the frame took to work out (ms). On Auto it returns
