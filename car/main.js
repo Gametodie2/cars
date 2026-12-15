@@ -85,9 +85,12 @@ const dashboard = new Dashboard(dashboardCanvas, bestCar);
 window.addEventListener("resize", layout);
 
 // ?time=22 stops the clock there
-const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 14, params.has("time"));
+const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 7.6, params.has("time")); // (just before the morning rush)
 const scenery = OLD ? null : new Scenery(world);
+// plots where a new building goes up (sites.js)
+withSeed(SEED + 2, () => Site.plan(world, roadMap, scenery, OLD ? 0 : 2));
 const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
+if (renderer) renderer.bikeLanes = Cyclist.lanesOf(town.bikePaths);
 if (renderer) renderer.map = roadMap; // for the traffic flow and the roadworks
 if (scenery) miniMap.addWater(scenery);
 if (world.railway && !OLD) miniMap.addRails(world.railway.points);
@@ -98,6 +101,64 @@ const weather = new Weather(settings.weather);
 if (renderer) weather.snow = renderer.season.snow; // in winter it snows
 const sound = new CitySound(settings.sound);
 const freemode = new Freemode(world, town, roadMap);
+// who lives here, and what happens after a crash (life.js, crashes.js)
+if (!OLD) {
+  town.life = new Life(world, roadMap, town, daylight, COLORS);
+  town.accidents = new Crashes(world, roadMap, town, replace);
+  renderer.life.life = town.life;
+  town.sites = new Sites(world.sites, town);
+}
+// what to do while you drive yourself, and your own car (game.js)
+const game = OLD ? null : new Game(world, town, roadMap, freemode, document.getElementById("game"), toast);
+const garage = OLD ? null : new Garage(document.getElementById("garage"), () => freemode.player && game.repaint());
+const tilt = new Tilt(freemode.keys);
+const tiltButton = document.getElementById("tiltButton");
+function showTilt() {
+  tiltButton.setAttribute("aria-pressed", tilt.on);
+  document.body.classList.toggle("tilting", tilt.on);
+}
+if (game) {
+  renderer.game = game;
+  tiltButton.hidden = !Tilt.possible;
+  tiltButton.addEventListener("click", async () => {
+    const was = tilt.on;
+    const on = await tilt.toggle();
+    showTilt();
+    toast(on ? "Tilt the phone to steer. How you hold it now is straight ahead" : was ? "Steer with the buttons again" : "The phone does not let this page feel how you hold it");
+  });
+  document.getElementById("garageButton").addEventListener("click", () => garage.open());
+  document.querySelector("#game .again").addEventListener("click", () => (game.car && game.car.damaged ? follow(freemode.reset(), true) : game.start(game.mode)));
+}
+// nobody pops up (or is gone) where you are looking
+town.sees = (p) => {
+  const eye = freemode.free ? freemode.eye : bestCar;
+  return Math.abs(p.x - eye.x) < (window.innerWidth / 2) * viewport.zoom + 60 && Math.abs(p.y - eye.y) < (window.innerHeight / 2) * viewport.zoom + 60;
+};
+// another car in the place of one that crashed or got stuck; null when that is not needed
+function replace(car) {
+  if (car.resident || car.towTruck || car.siteTruck) return null;
+  return town.add(car.color, car.info, car.truck, car.bus, car.emergency && car.emergency.kind);
+}
+
+/* how many ordinary cars are just passing through now: more in the rush hours, few at night. The
+   others on the road live here (life.js) and come and go by themselves */
+function crowd() {
+  const most = traffic();
+  if (!town.life || !town.life.residents.length) return most;
+  const { bustle } = town.life;
+  town.life.most = Math.round(most * (0.25 + 0.75 * bustle));
+  return Math.round(most * (0.2 + 0.4 * bustle));
+}
+const passing = () => town.cars.filter((c) => !c.truck && !c.bus && !c.emergency && !c.resident && !c.towTruck && !c.siteTruck);
+function tideOfCars() {
+  const want = crowd();
+  const now = passing();
+  if (now.length < want) town.add(randomOf(COLORS), randomOf(town.carInfos));
+  else if (now.length > want) {
+    const gone = now.find((c) => c != bestCar && !c.damaged && !town.sees(c));
+    if (gone) town.remove(gone);
+  }
+}
 
 /* ---- graphics: fewer details, cars and people on a slower computer (settings.js) ---- */
 
@@ -105,15 +166,16 @@ function applyGraphics() {
   const preset = settings.preset;
   if (renderer) Object.assign(renderer.quality, preset);
   layout();
-  town.setPeople(isNarrow() ? Math.min(60, preset.people) : preset.people);
+  const people = isNarrow() ? Math.min(60, preset.people) : preset.people;
+  town.setPeople(people);
+  town.setBikes(Math.round(people / 5));
   // as many ordinary cars as the setting says (trucks and buses stay)
-  const ordinary = () => town.cars.filter((c) => !c.truck && !c.bus && !c.emergency);
-  while (ordinary().length > traffic()) {
-    const car = ordinary().reverse().find((c) => c != bestCar);
+  while (passing().length > crowd()) {
+    const car = passing().reverse().find((c) => c != bestCar);
     if (!car) break;
     town.remove(car);
   }
-  for (let i = ordinary().length; i < traffic(); i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
+  for (let i = passing().length; i < crowd(); i++) town.add(randomOf(COLORS), randomOf(town.carInfos));
 }
 applyGraphics();
 
@@ -220,7 +282,11 @@ let followedBefore = null;
 function toggleDrive() {
   if (freemode.driving) {
     const car = freemode.player;
+    if (game) game.stop();
+    tilt.stop();
+    showTilt();
     freemode.stop();
+    if (game) game.show();
     const fresh = town.add(car.color, carInfo); // somebody else takes the car's place in town
     if (bestCar == car) follow(town.cars.includes(followedBefore) ? followedBefore : fresh || randomOf(town.cars), true);
     toast("You got out of the car");
@@ -236,6 +302,7 @@ function toggleDrive() {
     }
     if (!car) return;
     follow(car, true);
+    if (game) game.start("free");
     toast(touchy() ? "Steer with the buttons below: gas, brake, left and right" : "Drive with W A S D or the arrow keys. R: a new car. C: get out");
   }
   showModes();
@@ -268,6 +335,7 @@ window.addEventListener("keydown", (e) => {
   if (key == "f") toggleFree();
   if (key == "v") toggleSound();
   if (key == "i" && profile) profile.show(profile.closed);
+  if (key == "g" && garage && freemode.driving) garage.open();
   if (key == "r" && freemode.driving) follow(freemode.reset(), true);
   if (key == "escape" && freemode.driving) toggleDrive();
   if (OLD) return;
@@ -403,6 +471,7 @@ function step() {
   if (freemode.player) {
     const you = freemode.player;
     freemode.update(town.cars, town.outdoors, town.signs);
+    if (game) game.update();
     if (you.damaged && !you.told) {
       you.told = true;
       toast(you.hitPerson ? "You hit somebody! R: a new car" : "Crash! R: a new car");
@@ -410,10 +479,24 @@ function step() {
   }
   for (const car of [...town.cars]) {
     // crashed or hopelessly stuck: a moment to see what happened, then a new trip somewhere else
-    if (car.downtime < 150 && car.still < 3600) continue;
+    // (a real crash: help comes first, crashes.js)
+    if (car.handled || car.call || (car.downtime < 150 && car.still < 5400)) continue;
     town.remove(car);
-    const fresh = town.add(car.color, car.info, car.truck, car.bus, car.emergency && car.emergency.kind);
+    const fresh = replace(car);
     if (car == bestCar) bestCar = fresh || randomOf(town.cars);
+  }
+  if (town.accidents) {
+    town.life.update();
+    town.accidents.update();
+    town.sites.update();
+    if (town.time % 60 == 0) tideOfCars();
+    // the driver you follow got out of the car, or in
+    for (const [from, to] of town.swaps) {
+      if (bestCar != from) continue;
+      if (to) follow(to);
+      else if (!town.cars.includes(from) && !town.people.includes(from)) bestCar = randomOf(town.cars);
+    }
+    town.swaps.length = 0;
   }
   world.people = town.people;
   world.cars = allCars();

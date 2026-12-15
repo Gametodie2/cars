@@ -61,7 +61,7 @@ class Footpath {
   static OUT = 14; // from the edge of the road
 
   // the road borders are loose segments: chain them into loops and shift those off the road
-  static all(world) {
+  static all(world, off = Footpath.OUT) {
     const key = (p) => Math.round(p.x * 10) + "," + Math.round(p.y * 10);
     const from = new Map();
     for (const s of world.roadBorders) {
@@ -78,13 +78,13 @@ class Footpath {
         loop.push(s);
         s = (from.get(key(s.p2)) || []).find((n) => !used.has(n));
       }
-      const path = new Footpath(loop, world);
+      const path = new Footpath(loop, world, off);
       if (path.length > 400) paths.push(path);
     }
     return paths;
   }
 
-  constructor(loop, world) {
+  constructor(loop, world, off = Footpath.OUT) {
     const pieces = loop.filter((s) => s.length() > 0.5);
     this.points = [];
     this.length = 0;
@@ -97,7 +97,7 @@ class Footpath {
     const long = pieces.reduce((a, s) => (s.length() > a.length() ? s : a));
     const middle = average(long.p1, long.p2);
     const toRoad = (p) => Math.min(...world.graph.segments.map((g) => g.distanceToPoint(p)));
-    const out = toRoad(add(middle, scale(normal(long), 5))) > toRoad(middle) ? Footpath.OUT : -Footpath.OUT;
+    const out = toRoad(add(middle, scale(normal(long), 5))) > toRoad(middle) ? off : -off;
     pieces.forEach((s, i) => {
       const before = pieces[(i + pieces.length - 1) % pieces.length];
       const n = add(normal(before), normal(s));
@@ -190,15 +190,15 @@ class Footpaths {
     return this.squares.get(Math.floor(p.x / 100) * 65536 + Math.floor(p.y / 100)) || Footpaths.NONE;
   }
 
-  constructor(world) {
+  constructor(world, off = Footpath.OUT) {
     this.world = world;
     this.motorway = [...(world.motorways || []), ...(world.ramps || []), ...(world.bridges || [])].map(([a, b]) => new Segment(world.graph.points[a], world.graph.points[b]));
-    this.paths = Footpath.all(world);
+    this.paths = Footpath.all(world, off);
     this.doors = []; // { path, s, kerb, other: the one on the other side }
     for (const c of world.markings.filter((m) => m instanceof Crossing)) {
       const across = perpendicular(normalize(c.directionVector));
       const ends = [1, -1].map((side) => {
-        const kerb = add(c.center, scale(across, side * (c.width / 2 + 14)));
+        const kerb = add(c.center, scale(across, side * (c.width / 2 + off)));
         const spots = this.paths.map((path) => ({ path, kerb, crossing: c, ...path.nearest(kerb) }));
         return spots.sort((a, b) => a.away - b.away)[0];
       });
@@ -292,7 +292,14 @@ class Person {
 
   // what cars have to stop for
   get onRoad() {
-    return this.state != "path";
+    return this.state != "path" && !this.mustWait;
+  }
+
+  // at the kerb, with a red man in front of it
+  get mustWait() {
+    if (this.state != "kerb") return false;
+    const { man } = this.door.crossing;
+    return man == "red" || man == "blink";
   }
 
   #target() {
@@ -305,6 +312,7 @@ class Person {
   #carComing(cars) {
     let most = 0;
     this.sees = [];
+    if (this.mustWait) return 1; // (a red man: to the network that is the same as a car right here)
     const { center } = this.door.crossing;
     for (const c of cars) {
       const d = distance(c, center);
@@ -461,6 +469,7 @@ class Person {
   get doing() {
     const where = this.trip ? this.trip.place : null;
     if (this.inside) return this.visited == "the park" ? "Sitting on a bench in the park" : this.visited == "home" ? "At home" : this.visited == "the bus stop" ? "Waiting for the bus" : "At " + this.visited;
+    if (this.mustWait) return "Waiting for the green light";
     if (this.state == "kerb") return this.walking ? "Starts to cross" : "Waiting to cross the road";
     if (this.state == "walks") return "Crossing the road";
     const to = where == "home" ? " home" : where ? " to " + where : "";
@@ -603,6 +612,10 @@ class Person {
       limb(0, side * 8, hand, side * 9.2, 3.8, this.color);
       blob(hand + 1.8, side * 9.2, 2, 2, this.skin);
       if (this.extra == "bag" && side > 0) blob(hand + 1, 12.2, 3.8, 2.2, "#7a4a2a");
+      if (this.extra == "bags") {
+        blob(hand + 1, side * 12.6, 4.6, 2.8, side > 0 ? "#f5f5f5" : "#e8554d"); // the shopping
+        blob(hand + 1, side * 12.6, 2.6, 1.2, side > 0 ? "#4caf50" : "#ffd54f");
+      }
       if (this.extra == "stick" && side > 0) {
         limb(hand + 2, side * 10, hand + 9 + leg * 3, side * 11.5, 1.8, "#6d4c33");
         blob(hand + 9 + leg * 3, side * 11.5, 1.6, 1.6, "#3e2a1c");

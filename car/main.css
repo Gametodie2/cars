@@ -693,3 +693,211 @@ body.driving #toast {
     display: none; /* no keyboard here */
   }
 }
+
+/* ---- driving yourself: the missions and the garage (game.js) ---- */
+#game {
+  position: absolute;
+  left: 50%;
+  top: var(--below-bar, 56px);
+  transform: translateX(-50%);
+  z-index: 2;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 10px;
+  border-radius: 16px;
+  background: rgba(16, 18, 24, 0.86);
+  color: #fff;
+  font: 500 13px/1.4 system-ui, sans-serif;
+}
+#game[hidden],
+#game [hidden] {
+  display: none;
+}
+#game .modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: center;
+}
+#game button {
+  margin: 0;
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: 600 13px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+#game button:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+#game button[aria-pressed="true"],
+#game .again {
+  background: #1c6b46;
+}
+#game button:focus-visible,
+#garage button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+#game .job {
+  margin-top: 9px;
+  padding: 8px 6px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  text-align: center;
+}
+#game .job b {
+  display: block;
+  font-size: 16px;
+}
+#game .job span {
+  color: rgba(255, 255, 255, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+#game .gauge {
+  height: 6px;
+  margin: 8px 0 2px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+#game .gauge i {
+  display: block;
+  height: 100%;
+  background: #ffc43c;
+}
+#game .job p {
+  margin: 6px 0 0;
+  color: #ffb3a8;
+  white-space: pre-line;
+}
+#game .job p:empty {
+  display: none;
+}
+#game .again {
+  margin: 8px 0 4px;
+}
+#garage {
+  width: min(560px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 18px;
+  border: 0;
+  border-radius: 18px;
+  background: #1b1e25;
+  color: #fff;
+  font: 500 14px/1.4 system-ui, sans-serif;
+}
+#garage::backdrop {
+  background: rgba(10, 12, 16, 0.6);
+}
+#garage .head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#garage h2 {
+  margin: 0;
+  font: 700 18px/1.3 system-ui, sans-serif;
+}
+#garage button {
+  margin: 0;
+  border: 0;
+  color: #fff;
+  cursor: pointer;
+}
+#garage .close {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+}
+#garage .models {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+#garage .models button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 4px;
+  border-radius: 12px;
+  background: #4a4e56;
+  font: 600 12px/1.2 system-ui, sans-serif;
+}
+#garage .models button[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px #ffc43c;
+}
+#garage .models canvas {
+  width: 60px;
+  height: 90px;
+}
+#garage .colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#garage .colors button {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+}
+#garage .colors button[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px #1b1e25, 0 0 0 5px #ffc43c;
+}
+/* on a phone the card makes room while you drive */
+body.narrow.driving #profile,
+body.driving #brain {
+  display: none;
+}
+body.narrow #game {
+  padding: 7px;
+}
+body.narrow #game button {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+body.narrow #game {
+  top: max(var(--below-bar, 56px), calc(30vmin + 18px)); /* under the minimap */
+}
+/* a phone on its side: one low strip */
+@media (max-height: 500px) {
+  #game {
+    top: 8px;
+    left: auto;
+    right: 250px;
+    transform: none;
+    max-width: calc(100vw - 530px);
+    min-width: 300px;
+    padding: 5px;
+  }
+  #game .modes {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  #game button {
+    flex: none;
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  #game .job {
+    margin-top: 4px;
+    padding: 4px 4px 0;
+  }
+  #game .job b {
+    display: inline;
+    font-size: 13px;
+    margin-right: 6px;
+  }
+  #game .gauge {
+    margin: 4px 0 0;
+    height: 4px;
+  }
+}

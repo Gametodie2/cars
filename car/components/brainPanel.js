@@ -47,7 +47,8 @@ class BrainPanel {
     if (car.truck && car.nav.delivery.busy) return (car.nav.delivery.trips[0].load ? "Loading" : "Unloading") + " at depot " + car.nav.delivery.trips[0].depot.name;
     const light = eyes.nearest("light");
     const stop = eyes.nearest("stop");
-    if (car.damaged) return "Crashed";
+    if (car.damaged) return car.handled ? "Crashed: waiting for help" : "Crashed";
+    if (car.glide) return car.glide.free ? "Pulling out" : car.glide.t > 0 && car.purpose ? "Parking" : "Back to its lane";
     if (eyes.person) return "Sees someone crossing";
     if (light && light.color != "green") return `Sees a ${light.color} light`;
     if (stop) return eyes.stopped ? "Has stopped, may go on" : "Sees a stop sign";
@@ -60,7 +61,7 @@ class BrainPanel {
       return `${load ? "Going to load" : "Delivering"} at depot ${depot.name}`;
     }
     if (car.signal) return `Going ${car.signal}`;
-    return light ? "Sees a green light" : "Open road";
+    return light ? "Sees a green light" : car.purpose || "Open road";
   }
 
   #level(key, value, seconds) {

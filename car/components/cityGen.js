@@ -644,10 +644,21 @@ class CityGen {
     this.depots = [];
     const point = (p) => this.point(p);
     // a long straight street at the edge of town, with nothing in the way on the outside
-    const candidates = this.streets.filter((s) => s.kind == "road" && s.points.length == 2 && s.nodes.every((n) => n.edge));
+    this.mall = null;
+    const straight = this.streets.filter((s) => s.kind == "road" && s.points.length == 2);
+    const candidates = straight.filter((s) => s.nodes.every((n) => n.edge));
     candidates.sort(() => this.rand() - 0.5);
-    for (const s of candidates) {
+    // first a place for the shopping centre with its car park (it needs the most room), then the depots
+    // (if the edge has no room for the shops, a straight street further in may have it, on either side)
+    const inner = straight.filter((s) => !candidates.includes(s)).sort(() => this.rand() - 0.5);
+    const tries = [
+      ...candidates.map((s) => [s, true, 1]),
+      ...[1, -1].flatMap((side) => inner.map((s) => [s, true, side])),
+      ...candidates.map((s) => [s, false, 1]),
+    ];
+    for (const [s, big, side] of tries) {
       if (this.depots.length >= 4) break;
+      if (s.points.length != 2 || (big && this.mall)) continue;
       const [p, q] = s.points;
       const len = distance(p, q);
       if (len < 820) continue;
@@ -657,12 +668,13 @@ class CityGen {
       let n = new Point(-h.y, h.x);
       const mid = average(p, q);
       if (dot(n, subtract(mid, this.middle)) < 0) n = scale(n, -1); // away from the middle of town
+      n = scale(n, side);
       const place = (u, v) => add(add(mid, scale(h, u)), scale(n, v));
-      const yard = [[-235, 180], [235, 180], [235, 470], [-235, 470]].map(([u, v]) => place(u, v));
+      const yard = (big ? [[-245, 100], [245, 100], [245, 580], [-245, 580]] : [[-235, 180], [235, 180], [235, 470], [-235, 470]]).map(([u, v]) => place(u, v));
       const yardPoly = new Polygon(yard);
-      const roomy = graph.segments.every((g) => g == seg || g.distanceToPoint(place(0, 330)) > 420) &&
+      const roomy = graph.segments.every((g) => g == seg || g.distanceToPoint(place(0, big ? 400 : 330)) > (big ? 340 : 420)) &&
         yard.every((c) => graph.segments.every((g) => g == seg || g.distanceToPoint(c) > 160)) &&
-        this.depots.every((d) => distance(d.door, place(0, 305)) > 1500) &&
+        [...this.depots, ...(this.mall ? [this.mall] : [])].every((d) => distance(d.door, place(0, 305)) > 1500) &&
         !this.rings.some((r) => yardPoly.distanceToPoint(new Point(r.x, r.y)) < 500);
       if (!roomy) continue;
       // the street in three, the middle part next to the yard
@@ -680,6 +692,16 @@ class CityGen {
       const P = point(place(-150, 235));
       const Q = point(place(150, 235));
       this.road([A, place(-272, 95), place(-222, 175), P, Q, place(222, 175), place(272, 95), B], "yard");
+      if (big) {
+        const bay = (u, v, k) => ({ ...place(u, v), angle: Math.atan2(-n.x * k, -n.y * k), along: u + 150 }); // along: from P
+        const bays = [];
+        for (let u = -140; u <= 140; u += 40) {
+          bays.push(bay(u, 345, 1)); // by the shop
+          if (Math.abs(u) < 130) bays.push(bay(u, 125, -1)); // and by the street
+        }
+        this.mall = { p: P, q: Q, base: [[-200, 400], [200, 400], [200, 560], [-200, 560]].map(([u, v]) => place(u, v)), yard, door: place(0, 398), out: n, bays };
+        continue;
+      }
       const base = [[-160, 305], [160, 305], [160, 435], [-160, 435]].map(([u, v]) => place(u, v));
       this.depots.push({ name: names[this.depots.length], p: P, q: Q, base, yard, door: place(0, 305), out: n });
     }
@@ -697,7 +719,7 @@ class CityGen {
     ].sort(() => this.rand() - 0.5);
     const { graph } = this.world;
     const special = graph.segments.filter((s) => ["motorway", "ramp", "bridge"].includes(s.kind));
-    const yards = this.depots.map((d) => new Polygon(d.yard));
+    const yards = [...this.depots, ...(this.mall ? [this.mall] : [])].map((d) => new Polygon(d.yard));
     for (const side of sides) {
       const OFF = this.R(540, 640);
       const along = normalize(subtract(side.b, side.a));
@@ -779,6 +801,7 @@ class CityGen {
     w.oneWay = pairs(this.oneWay);
     w.motorwayEnds = (this.motorwayEndPoints || []).map((p) => index.get(p));
     w.depots = this.depots.map((d) => ({ ...d, p: index.get(d.p), q: index.get(d.q) }));
+    if (this.mall) w.mall = { ...this.mall, p: index.get(this.mall.p), q: index.get(this.mall.q) };
     w.roundabouts = this.rings.map(({ x, y, r, entries }) => ({ x, y, r, entries: entries.map((p) => index.get(p)) }));
     if (this.rails) w.railway = { points: this.rails.map((p) => [Math.round(p.x), Math.round(p.y)]) };
     // the index of what is where, for houses and trees
@@ -821,7 +844,7 @@ class CityGen {
     };
     const parkPoly = new Polygon(park);
     const plazaPoly = new Polygon(plaza);
-    const yards = this.depots.map((d) => new Polygon(d.yard));
+    const yards = [...this.depots, ...(this.mall ? [this.mall] : [])].map((d) => new Polygon(d.yard));
     const rails = this.rails || [];
     const railIdx = new SegmentIndex(300);
     for (let i = 1; i < rails.length; i++) railIdx.add({ s: new Segment(rails[i - 1], rails[i]) }, rails[i - 1], rails[i]);
@@ -937,6 +960,8 @@ class CityGen {
     for (const back of [90 + rand() * 60, 60]) {
       const pts = [corner(-8, v + deep), corner(len + 8, v + deep), corner(len + 8, v + deep + back), corner(-8, v + deep + back)];
       const mid = average(pts[0], pts[2]);
+      const plot = new Polygon(pts);
+      if (this.gardens.near(mid, 320).some(({ g }) => g.intersectsPoly(plot) || g.containsPoint(mid) || plot.containsPoint(average(g.points[0], g.points[2])))) continue; // (no gardens through each other)
       if (!ok(pts) || this.houses.near(mid, 300).some(({ b: o }) => o != b && pts.some((q) => o.base.containsPoint(q)))) continue;
       const r = rand();
       const poly = new Polygon(pts);
@@ -954,6 +979,7 @@ class CityGen {
     const front = v - 82;
     if (front < 26) return;
     const a0 = rand() < 0.5 ? len * 0.08 : len * 0.92 - 62;
+    b.front = { at: corner(0, 80), h, n, len, deep: v - 80, a0 };
     b.drive = {
       points: [corner(a0, 80), corner(a0 + 62, 80), corner(a0 + 62, v), corner(a0, v)],
       // where a car stands on it: along the street

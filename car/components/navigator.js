@@ -37,6 +37,7 @@ class RoadMap {
     }
     const onlyOneWay = (i) => (ins[i] || []).length + (outs[i] || []).length == this.arms.get(i).length;
     this.merges = new Set(Object.keys(ins).map(Number).filter((i) => ins[i].length > 1 && onlyOneWay(i)));
+    this.blocked = new Set(); // roads with a crash on them (crashes.js): only who has to be there goes there
     this.closed = new Set(); // roads closed for roadworks (freemode tools): nobody plans a way over them
     // where you drive onto a roundabout: the cars already on it go first
     this.entries = new Set(roundabouts.flatMap((r) => r.entries));
@@ -109,7 +110,7 @@ class RoadMap {
     const h = this.heading(a, b);
     return this.next.get(b).filter((c) => {
       const key = RoadMap.key(b, c);
-      return c != a && dot(h, this.heading(b, c)) > -0.5 && !this.closed.has(key) && (!this.yards.has(key) || (yards && yards.has(key)));
+      return c != a && dot(h, this.heading(b, c)) > -0.5 && !this.closed.has(key) && (!this.blocked.has(key) || (yards && yards.goal == key)) && (!this.yards.has(key) || (yards && yards.has(key)));
     });
   }
 

@@ -270,7 +270,7 @@ class Train {
     for (const o of cars) {
       if (o.damaged || Math.abs(o.x - this.cars[0].x) > 700 || Math.abs(o.y - this.cars[0].y) > 700) continue;
       for (const part of o.trailer ? [o, o.trailer] : [o]) {
-        if (this.cars.some((c) => polysIntersect(c.polygon, part.polygon))) {
+        if (part.polygon && this.cars.some((c) => polysIntersect(c.polygon, part.polygon))) {
           o.damaged = true;
           o.hitCar = true;
           o.hitTrain = true;

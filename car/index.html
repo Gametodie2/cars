@@ -48,6 +48,33 @@
         <button data-key="reverse" aria-label="Brake, reverse">▼</button>
       </div>
     </div>
+    <!-- while you drive yourself: what to do (game.js) -->
+    <section id="game" hidden aria-label="What to do while you drive">
+      <div class="modes" role="group" aria-label="Missions">
+        <button data-mode="free" title="Just drive around">Free</button>
+        <button data-mode="taxi" title="Take people where they want to go">Taxi</button>
+        <button data-mode="ambulance" title="Bring patients to the hospital in time">Ambulance</button>
+        <button data-mode="police" title="Stop a speeder">Police</button>
+        <button data-mode="exam" title="Can you drive without faults?">Exam</button>
+        <button id="garageButton" title="Pick your own car (key G)">My car</button>
+        <button id="tiltButton" title="Steer by tilting the phone" aria-pressed="false" hidden>Tilt to steer</button>
+      </div>
+      <div class="job" hidden>
+        <b></b>
+        <span></span>
+        <div class="gauge"><i></i></div>
+        <p></p>
+        <button class="again" hidden>Again</button>
+      </div>
+    </section>
+    <dialog id="garage" aria-labelledby="garageTitle">
+      <div class="head">
+        <h2 id="garageTitle">My car</h2>
+        <button class="close" aria-label="Close the garage">✕</button>
+      </div>
+      <div class="models" role="group" aria-label="Model"></div>
+      <div class="colors" role="group" aria-label="Colour"></div>
+    </dialog>
     <section id="numbers" hidden aria-label="Numbers about the town">
       <h3>The town now</h3>
       <dl>
@@ -95,7 +122,7 @@
         </div>
         <small>Every visit makes a new town. The same seed always makes the same one. <a href="?classic">The hand-made town</a></small>
       </fieldset>
-      <p class="keys"><b>Keys</b> C drive · W A S D or arrows steer · R new car · F free camera · N day/night · V sound · M map · B brain · I card · Space pause · 1 2 4 speed · H traffic flow · X roadworks · E emergency · T numbers</p>
+      <p class="keys"><b>Keys</b> C drive · W A S D or arrows steer · R new car · G my car · F free camera · N day/night · V sound · M map · B brain · I card · Space pause · 1 2 4 speed · H traffic flow · X roadworks · E emergency · T numbers</p>
     </dialog>
     <div id="stats" hidden></div>
     <section id="brain" aria-label="The car's neural network">
@@ -167,9 +194,12 @@
     <script src="./components/borderGrid.js"></script>
     <script src="./components/car.js"></script>
     <script src="./components/people.js"></script>
+    <script src="./components/bikes.js"></script>
     <script src="./components/trucks.js"></script>
     <script src="./components/vehicles.js"></script>
     <script src="./components/life.js"></script>
+    <script src="./components/crashes.js"></script>
+    <script src="./components/sites.js"></script>
     <script src="./components/traffic.js"></script>
 
     <script src="./components/daylight.js"></script>
@@ -180,6 +210,7 @@
     <script src="./components/weather.js"></script>
     <script src="./components/sound.js"></script>
     <script src="./components/freemode.js"></script>
+    <script src="./components/game.js"></script>
     <script src="./components/scenery.js"></script>
     <script src="./components/sceneryRenderer.js"></script>
     <script src="./components/bigMap.js"></script>

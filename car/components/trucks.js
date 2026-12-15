@@ -18,6 +18,7 @@ class Route {
       }
     };
     grow(p);
+    yard.goal = RoadMap.key(p, q);
 
     const start = a + ">" + b;
     const best = new Map([[start, { cost: 0, a, b, from: null }]]);
@@ -217,50 +218,19 @@ class TruckRenderer {
     return this.pictures.get(key);
   }
 
-  // from above, nose up
-  #cab(color) {
-    return this.#picture("cab" + color, 32, 50, (box) => {
-      box(5, 22, 22, 26, 2, "#24272d"); // chassis
-      for (const y of [7, 30, 39]) for (const x of [1, 27]) box(x, y, 4, 9, 1.5, "#15171b"); // wheels
-      box(10, 32, 12, 12, 6, "#3b4048"); // the hinge
-      box(2, 1, 28, 25, 5, color);
-      box(4, 3.5, 24, 6.5, 3, "#1d2a38"); // windscreen
-      box(6, 4.5, 8, 2.5, 1, "rgba(255, 255, 255, 0.25)");
-      box(6, 12, 20, 11, 2, "rgba(255, 255, 255, 0.16)"); // air deflector
-      box(0, 6, 3, 4, 1, "#15171b");
-      box(29, 6, 3, 4, 1, "#15171b");
-    });
-  }
-
-  #load(color, loaded) {
-    const { WIDTH: w, LENGTH: h } = Trailer;
-    return this.#picture("load" + color + loaded, w, h, (box) => {
-      for (const y of [h - 33, h - 22, h - 11]) for (const x of [0, w - 4]) box(x, y, 4, 9, 1.5, "#15171b");
-      if (loaded) {
-        box(0.5, 0, w - 1, h, 2, "#eef0f2");
-        for (let y = 8; y < h - 3; y += 8) box(0.5, y, w - 1, 0.8, 0, "rgba(0, 0, 0, 0.14)");
-        box(0.5, 18, w - 1, 10, 0, color);
-        box(0.5, 0, 3, h, 1, "rgba(255, 255, 255, 0.8)");
-      } else {
-        // empty: an open flatbed
-        box(0.5, 0, w - 1, h, 2, "#6d737c");
-        box(2.5, 2, w - 5, h - 4, 1, "#8a6f4d");
-        for (let y = 8; y < h - 4; y += 6) box(2.5, y, w - 5, 0.7, 0, "rgba(0, 0, 0, 0.3)");
-      }
-    });
-  }
-
   drawTruck(ctx, truck) {
-    const color = truck.damaged ? "#777" : truck.color;
-    const put = (o, picture, w, h) => {
+    const on = !truck.damaged;
+    const lights = { brake: on && truck.offGas > 5, blink: on && truck.signal && Car.blink() ? truck.signal : null };
+    const put = (o, model, y0 = 0) => {
+      const pic = Vehicles.picture(model, truck.color, lights);
       ctx.save();
       ctx.translate(o.x, o.y);
       ctx.rotate(-o.angle);
-      ctx.drawImage(picture, -w / 2, -h / 2, w, h);
+      ctx.drawImage(pic.canvas, -pic.w / 2, -pic.h / 2 + y0, pic.w, pic.h);
       ctx.restore();
     };
-    put(truck, this.#cab(color), 32, 50);
-    put(truck.trailer, this.#load(color, truck.nav.delivery.loaded), Trailer.WIDTH, Trailer.LENGTH);
+    put(truck, "tractor");
+    put(truck.trailer, truck.nav.delivery.loaded ? "trailer" : "flatbed");
   }
 
   // how far the loading is

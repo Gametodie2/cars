@@ -291,6 +291,40 @@ const Vehicles = (() => {
     rr(g, x0 + 0.6, -W / 2 + 0.6, x1 - x0 - 1.2, W - 1.2, 2, s);
   }
 
+  // the body of a bus, or of one half of it: the windows along both sides, a light roof, a blue line
+  function busPart(g, L, W, axles, first) {
+    const sh = first ? { pinch: 0.8, nose: 4, tail: 1 } : { pinch: 0.4, nose: 1, tail: 4 };
+    const w = W / 2;
+    tyres(g, W, axles, 9);
+    paint(g, L, W, "#eceff2", sh);
+    g.save();
+    outline(g, L, W, sh);
+    g.clip();
+    g.fillStyle = "#141d27";
+    const [x0, x1] = first ? [-L / 2, L / 2 - 9] : [-L / 2 + 6, L / 2];
+    for (const y of [-w + 0.9, w - 3.5]) g.fillRect(x0, y, x1 - x0, 2.6);
+    g.fillStyle = "#eceff2";
+    for (let x = x0 + 10; x < x1 - 4; x += 10) for (const y of [-w + 0.9, w - 3.5]) g.fillRect(x, y, 1.2, 2.6);
+    g.fillStyle = "#1f5fae";
+    g.fillRect(-L / 2, -w, L, 1);
+    g.fillRect(-L / 2, w - 1, L, 1);
+    g.restore();
+    roofOf(g, x0 + 1, -w + 3.8, x1 - x0 - 2, W - 7.6, "#dfe3e7", 1.06, 2.5);
+  }
+  // the air conditioning on the roof of a bus
+  function vent(g, x, d) {
+    rr(g, x + 0.8, -6.6, d, 14.4, 2, "rgba(20, 26, 34, 0.2)");
+    rr(g, x, -7.5, d, 14.4, 2, "#b9c0c8");
+    g.strokeStyle = "#98a0a9";
+    g.lineWidth = 0.8;
+    g.beginPath();
+    for (let k = x + 2.5; k < x + d - 1; k += 2.6) {
+      g.moveTo(k, -5.6);
+      g.lineTo(k, 5);
+    }
+    g.stroke();
+  }
+
   /* ---- the models. len and wid in units; bars: where the light bars are (x, from the middle) ---- */
 
   const MODELS = {
@@ -311,6 +345,170 @@ const Vehicles = (() => {
       },
     },
     van: { len: 52, wid: 20, draw: (g, o, c) => van(g, o, 52, 20, c) },
+    // a tow truck: an open flatbed behind the cab, and orange lights
+    tow: {
+      len: 72,
+      wid: 23,
+      color: "#f39c12",
+      draw: (g, o, c) => {
+        tyres(g, 23, [-24, -14, 25], 8);
+        rr(g, -36, -11.5, 50, 23, 2, "#4d535b");
+        rr(g, -34.5, -10, 47, 20, 1, "#7b828b");
+        g.fillStyle = "#5a6068";
+        for (const y of [-6.5, 3.5]) g.fillRect(-34, y, 46, 3);
+        cab(g, 36, 20, 23, c);
+        rr(g, 19, -7, 3.5, 14, 1.2, "#2a2d33");
+        const lit = o.siren;
+        for (const [y, on] of [[-5.4, lit == 1], [1.4, lit == 2]]) {
+          rr(g, 19.6, y, 2.4, 4, 0.8, on ? "#ffb02e" : "#8a5a12");
+          if (on) glow(g, 20.8, y + 2, 20, "255,170,40", 0.55);
+        }
+        tailLamps(g, -36, 23, o);
+        blinkers(g, o, [33, -33], 23);
+      },
+    },
+    // a bendy city bus in two parts (buses.js): white with blue, windows all along the sides
+    busFront: {
+      len: 58,
+      wid: 26,
+      draw: (g, o, c) => {
+        busPart(g, 58, 26, [18], true);
+        pane(g, 21.5, 28, 11.2, 10.6, 1.4);
+        rr(g, 19.4, -8.5, 2.2, 17, 1, "#15181d"); // the board with the line on it
+        rr(g, 19.9, -6.5, 1.2, 13, 0.5, "#ffb02e");
+        vent(g, -20, 18);
+        mirrors(g, 26, 13, "#2a2d33", 1.8);
+        for (const y of [-1, 1]) rr(g, 26.6, y > 0 ? 6.4 : -10.6, 2, 4.2, 1, "#f4f1e6");
+        blinkers(g, o, [24], 26);
+      },
+    },
+    busBack: {
+      len: 74,
+      wid: 26,
+      draw: (g, o, c) => {
+        busPart(g, 74, 26, [-12], false);
+        vent(g, 4, 18);
+        vent(g, -26, 9);
+        g.strokeStyle = "#8f979f"; // the engine grille
+        g.lineWidth = 0.7;
+        g.beginPath();
+        for (let y = -7; y <= 7; y += 2) {
+          g.moveTo(-35.5, y);
+          g.lineTo(-32, y);
+        }
+        g.stroke();
+        tailLamps(g, -37, 26, o);
+        blinkers(g, o, [-34], 26);
+      },
+    },
+    // a lorry: the tractor, and its trailer (trucks.js)
+    tractor: {
+      len: 50,
+      wid: 27,
+      draw: (g, o, c) => {
+        rr(g, -25, -7, 34, 14, 1.5, "#2b2f35"); // the chassis
+        tyres(g, 27, [-17, -7], 9);
+        for (const y of [-1, 1]) rr(g, -2, y > 0 ? 7.5 : -11.5, 9, 4, 1.4, "#8d949c"); // tanks
+        rr(g, -17, -5.5, 11, 11, 5.5, "#4d535b"); // the hinge
+        rr(g, -14, -1.4, 8, 2.8, 1, "#1b1d21");
+        cab(g, 25, 27, 26, c);
+        blinkers(g, o, [22], 26);
+      },
+    },
+    trailer: {
+      len: 74,
+      wid: 28,
+      draw: (g, o, c) => {
+        tyres(g, 28, [-27, -17, -7], 9);
+        body(g, -37, 37, 28, "#eef0f2");
+        g.strokeStyle = "rgba(90, 96, 104, 0.35)";
+        g.lineWidth = 0.8;
+        g.beginPath();
+        for (let x = -30; x < 36; x += 7) {
+          g.moveTo(x, -12.4);
+          g.lineTo(x, 12.4);
+        }
+        g.stroke();
+        rr(g, 6, -14, 12, 28, 0.5, c); // a band in the colour of the firm
+        rr(g, 34.6, -11, 1.8, 22, 0.8, "#c9ced4"); // the cooling unit
+        tailLamps(g, -37, 28, o);
+        blinkers(g, o, [-34], 28);
+      },
+    },
+    flatbed: {
+      len: 74,
+      wid: 28,
+      draw: (g, o, c) => {
+        tyres(g, 28, [-27, -17, -7], 9);
+        rr(g, -37, -14, 74, 28, 1.5, "#555b63");
+        rr(g, -35, -12.4, 70, 24.8, 0.8, "#95744d");
+        g.strokeStyle = "rgba(50, 34, 18, 0.4)";
+        g.lineWidth = 0.7;
+        g.beginPath();
+        for (let y = -9; y < 12; y += 3.5) {
+          g.moveTo(-35, y);
+          g.lineTo(35, y);
+        }
+        g.stroke();
+        rr(g, 34, -14, 3, 28, 0.8, c); // the headboard
+        tailLamps(g, -37, 28, o);
+        blinkers(g, o, [-34], 28);
+      },
+    },
+    // for the building site (sites.js)
+    tipper: {
+      len: 64,
+      wid: 25,
+      draw: (g, o, c) => {
+        tyres(g, 25, [-20, -10, 22], 8);
+        body(g, -32, 13, 25, "#f0b51e");
+        rr(g, -29, -9.6, 39, 19.2, 2, "#b98a12");
+        if (o.brake !== null && c != "#ffffff") {
+          const d = g.createRadialGradient(-10, -2, 1, -10, 0, 16);
+          d.addColorStop(0, "#a3865c");
+          d.addColorStop(1, "#7a5f3e");
+          g.beginPath();
+          g.ellipse(-10, 0, 16, 8, 0, 0, 7);
+          g.fillStyle = d;
+          g.fill();
+        }
+        rr(g, 9, -11.5, 4, 23, 1, "#b07f0c");
+        cab(g, 32, 19, 25, "#e9e6df");
+        tailLamps(g, -32, 25, o);
+        blinkers(g, o, [30, -30], 25);
+      },
+    },
+    mixer: {
+      len: 70,
+      wid: 25,
+      draw: (g, o, c) => {
+        tyres(g, 25, [-24, -14, 24], 8);
+        body(g, -35, 15, 25, "#3b4048");
+        g.save();
+        g.beginPath();
+        g.ellipse(-11, 0, 23, 11, 0, 0, 7);
+        g.clip();
+        const d = g.createLinearGradient(0, -11, 0, 11);
+        d.addColorStop(0, "#b9bec4");
+        d.addColorStop(0.45, "#ffffff");
+        d.addColorStop(1, "#9ea4ab");
+        g.fillStyle = d;
+        g.fillRect(-35, -12, 48, 24);
+        g.strokeStyle = "rgba(230, 126, 34, 0.9)";
+        g.lineWidth = 4;
+        g.beginPath();
+        for (let x = -50; x < 20; x += 12) {
+          g.moveTo(x - 6, -12);
+          g.lineTo(x + 6, 12);
+        }
+        g.stroke();
+        g.restore();
+        rr(g, -37, -2.5, 6, 5, 1, "#8b8f95");
+        cab(g, 35, 20, 25, "#2b5fb3");
+        tailLamps(g, -35, 25, o);
+        blinkers(g, o, [33, -33], 25);
+      },
+    },
     police: {
       len: 47,
       wid: 18,
@@ -413,6 +611,7 @@ const Vehicles = (() => {
   // the picture of a model in a colour, with its lights as in `o`, front up; sizes in town units
   function picture(name, color, o = {}) {
     const m = MODELS[name];
+    if (!m) throw new Error("no such vehicle: " + name);
     // any CSS colour ("blue") as #rrggbb, which the shading works with
     reader.fillStyle = "#000";
     reader.fillStyle = color;

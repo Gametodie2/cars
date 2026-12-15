@@ -285,6 +285,23 @@ function placeSigns(world, map) {
         const crossing = new Crossing(center, h, world.roadWidth + (map.wide.has(key) ? 100 : 0), 50);
         crossing.extra = true;
         world.markings.push(crossing);
+        // half of them have lights: green for who walks or cycles, after a push on the button
+        if (!world.bare && Math.random() < 0.55 && len > 520) {
+          crossing.lit = true;
+          const wide = map.wide.has(key);
+          for (const [a, b] of [[road[i], road[i + 1]], [road[i + 1], road[i]]]) {
+            if (!map.drives(a, b)) continue;
+            const g = map.heading(a, b);
+            const right = new Point(-g.y, g.x);
+            const at = subtract(center, scale(g, 62));
+            const pole = add(at, scale(right, wide ? 112 : 62));
+            for (const off of wide ? [75, 25] : [25]) {
+              const light = new HangingLight(add(at, scale(right, off)), scale(g, -1), world.roadWidth / 2, 18, pole);
+              Object.assign(light, { crossing, extra: true, state: "green" });
+              world.markings.push(light);
+            }
+          }
+        }
       }
     }
   }

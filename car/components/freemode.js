@@ -83,7 +83,10 @@ class Freemode {
     car.maxSpeed = 4;
     car.controls = this.keys;
     Object.assign(car, { player: true, color: takeOver ? takeOver.color : "#ff6a00", gone: 0, still: 0, downtime: 0, level: 0, info: carInfo });
-    car.model = takeOver && takeOver.model ? takeOver.model : "sports";
+    const mine = Garage.choice; // your own car (game.js)
+    car.model = takeOver && takeOver.model && !mine.chosen ? takeOver.model : mine.model;
+    if (!takeOver || mine.chosen) car.color = mine.color;
+    if (takeOver && takeOver.model) car.taken = { model: car.model, color: car.color };
     if (takeOver) {
       car.speed = takeOver.speed;
       car.driver = takeOver.driver;
@@ -100,6 +103,7 @@ class Freemode {
     this.player = null;
     this.world.player = null;
     this.keys.active = false;
+    this.keys.steer = 0;
   }
 
   // is p on a road (or on the motorway)?
@@ -118,7 +122,7 @@ class Freemode {
     const car = this.player;
     if (!car) return;
     car.was = car.was || { x: car.x, y: car.y, angle: car.angle };
-    const near = cars.filter((c) => distance(c, car) < 300).flatMap((c) => (c.trailer ? [c, c.trailer] : [c]));
+    const near = cars.filter((c) => c.ghost != car && distance(c, car) < 300).flatMap((c) => (c.trailer ? [c, c.trailer] : [c]));
     car.update([], near, signs, people);
     // off the road: grass and kerbs are slow
     car.offRoad = (car.offRoad || 0) + 1;

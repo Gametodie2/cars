@@ -48,7 +48,7 @@ function placeBusStops(world, map) {
       const stop = new BusStop(map, a, b, "");
       const shelter = add(stop.center, scale(stop.out, 62));
       if (tunnels.some((t) => t.covers(stop.center, 120))) continue;
-      if ((world.depots || []).some((d) => distance(d.door, stop.center) < 520)) continue;
+      if ([...(world.depots || []), ...(world.mall ? [world.mall] : [])].some((d) => distance(d.door, stop.center) < 520)) continue;
       if (world.buildings.some((h) => h.base.containsPoint(shelter) || h.base.distanceToPoint(shelter) < 12)) continue;
       candidates.push(stop);
     }
@@ -150,100 +150,20 @@ class BusRenderer {
   static FRONT = 50; // the front part, nose up: it has the brain
   static BACK = Trailer.LENGTH; // and the part behind the hinge
 
-  // a little lighter or darker version of a colour
-  static #shade(hex, k) {
-    const n = parseInt(hex.slice(1), 16);
-    const f = (v) => Math.round(Math.min(255, Math.max(0, k > 0 ? v + (255 - v) * k : v * (1 + k))));
-    return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
-  }
-
-  // one part of a bendy city bus, from above, nose up. White with a yellow nose and a dark grey skirt,
-  // like the buses of the Flemish towns; the colour of the line is only on its badge
-  #picture(color, front) {
-    const key = color + front;
-    if (!this.pictures.has(key)) {
-      const K = 4;
-      const W = BusRenderer.W;
-      const L = front ? BusRenderer.FRONT : BusRenderer.BACK;
-      const c = document.createElement("canvas");
-      c.width = W * K;
-      c.height = L * K;
-      const g = c.getContext("2d");
-      g.scale(K, K);
-      const box = (x, y, w, h, r, fill) => {
-        g.fillStyle = fill;
-        g.beginPath();
-        g.roundRect(x, y, w, h, r);
-        g.fill();
-      };
-      const crashed = color == "#777777";
-      const dark = crashed ? "#555" : "#3d4248";
-      const yellow = crashed ? "#999" : "#ffd200";
-      color = crashed ? color : "#f4f5f2";
-      const [top, bottom] = front ? [6, 4] : [2, 6]; // round where the bus ends, nearly square at the hinge
-      if (front) {
-        // mirrors, sticking out in front like ears
-        g.strokeStyle = "#1b1f24";
-        g.lineWidth = 1.2;
-        g.beginPath();
-        g.moveTo(3, 6); g.quadraticCurveTo(-0.5, 4, 0.6, 0.8);
-        g.moveTo(W - 3, 6); g.quadraticCurveTo(W + 0.5, 4, W - 0.6, 0.8);
-        g.stroke();
-        box(-0.2, 0, 2.4, 3.4, 1, "#1b1f24");
-        box(W - 2.2, 0, 2.4, 3.4, 1, "#1b1f24");
-      }
-      for (const y of front ? [12] : [L - 26, L - 15]) for (const x of [1.4, W - 5.4]) box(x, y, 4, 9, 1.5, "#15171b"); // wheels
-      box(2, 1, W - 4, L - 2, [top, top, bottom, bottom], dark); // the body
-      box(2.6, 1.5, W - 5.2, L - 3, [top - 0.5, top - 0.5, bottom - 0.5, bottom - 0.5], color);
-      // windows along both sides, between the pillars
-      for (let y = front ? 14 : 5; y < L - (front ? 6 : 12); y += 9.5) {
-        box(2.4, y, 2.4, 7.6, 0.8, "#24364a");
-        box(W - 4.8, y, 2.4, 7.6, 0.8, "#24364a");
-      }
-      // the doors: on the right, light, with a line in the middle
-      for (const y of front ? [13, 37] : [24]) {
-        box(W - 4.8, y, 2.4, 9, 0.6, "#9fb3c4");
-        box(W - 4.2, y + 4.2, 1.2, 0.6, 0, "#1d2a38");
-      }
-      if (front) {
-        box(2.6, 1.5, W - 5.2, 13, [5.5, 5.5, 1, 1], yellow); // the yellow nose
-        // windscreen with the destination board above it
-        box(4, 3, W - 8, 9, 4, "#1d2a38");
-        box(5.5, 4, W - 11, 1.6, 0.8, "#f6b93b");
-        box(6, 6.8, 7, 2.2, 1, "rgba(255, 255, 255, 0.28)");
-        box(5.5, 14, W - 11, L - 16, [3, 3, 1, 1], "#eef1f4"); // the roof
-        box(5.5, 14, W - 11, 2, 1, yellow);
-        box(9, 22, W - 18, 16, 2.5, "#c9d0d7"); // air conditioning
-        for (let y = 25; y < 37; y += 3) box(10.5, y, W - 21, 1, 0.5, "#aab3bc");
-      } else {
-        box(5.5, 3, W - 11, L - 13, [1, 1, 3, 3], "#eef1f4"); // the roof
-        box(11, 8, W - 22, 8, 1.5, "#d7dde2"); // a hatch
-        box(9, 22, W - 18, 14, 2.5, "#c9d0d7"); // air conditioning
-        for (let y = 25; y < 35; y += 3) box(10.5, y, W - 21, 1, 0.5, "#aab3bc");
-        box(8, L - 18, W - 16, 7, 2, "#b9c1c9"); // the engine
-        for (let x = 10; x < W - 10; x += 2.5) box(x, L - 16.5, 1, 4, 0.4, "#8e98a2");
-        box(2.6, L - 9, W - 5.2, 7.5, [1, 1, 5.5, 5.5], yellow); // a yellow back
-        box(7, L - 7.5, W - 14, 3.2, 1.5, "#1d2a38"); // back window
-        box(3.5, L - 3.8, 4, 1.8, 0.8, "#c0392b"); // and lights
-        box(W - 7.5, L - 3.8, 4, 1.8, 0.8, "#c0392b");
-      }
-      this.pictures.set(key, c);
-    }
-    return this.pictures.get(key);
-  }
-
   drawBus(ctx, bus) {
-    const { W, FRONT, BACK } = BusRenderer;
-    const color = bus.damaged ? "#777777" : bus.color;
-    const put = (o, picture, h, y0) => {
+    const { W } = BusRenderer;
+    const on = !bus.damaged;
+    const lights = { brake: on && bus.offGas > 5, blink: on && bus.signal && Car.blink() ? bus.signal : null };
+    const put = (o, model, y0) => {
+      const pic = Vehicles.picture(model, "#eceff2", lights);
       ctx.save();
       ctx.translate(o.x, o.y);
       ctx.rotate(-o.angle);
-      ctx.drawImage(picture, -W / 2, y0, W, h);
+      ctx.drawImage(pic.canvas, -pic.w / 2, -pic.h / 2 + y0, pic.w, pic.h);
       ctx.restore();
     };
     const { trailer } = bus;
-    put(trailer, this.#picture(color, false), BACK, -BACK / 2);
+    put(trailer, "busBack", 0);
     // the bellows over the hinge: half way between how both parts point
     const hinge = { x: bus.x + Math.sin(bus.angle) * Trailer.HINGE, y: bus.y + Math.cos(bus.angle) * Trailer.HINGE };
     const turn = Math.atan2(Math.sin(trailer.angle - bus.angle), Math.cos(trailer.angle - bus.angle));
@@ -257,20 +177,20 @@ class BusRenderer {
     ctx.fillStyle = "#454b53";
     for (let y = -4.5; y < 5; y += 3) ctx.fillRect(-W / 2 + 3.5, y, W - 7, 1.2);
     ctx.restore();
-    put(bus, this.#picture(color, true), FRONT, -FRONT / 2 - 3);
+    put(bus, "busFront", -5);
     // the number of the line, in a round badge on the roof
     ctx.save();
     ctx.translate(bus.x, bus.y);
     ctx.rotate(-bus.angle);
-    ctx.fillStyle = color;
+    ctx.fillStyle = bus.color;
     ctx.beginPath();
-    ctx.arc(0, 12, 7.5, 0, 7);
+    ctx.arc(0, -8, 7, 0, 7);
     ctx.fill();
     ctx.fillStyle = "#fff";
     ctx.font = "800 10px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(bus.nav.delivery.line.number, 0, 12.5);
+    ctx.fillText(bus.nav.delivery.line.number, 0, -7.5);
     ctx.restore();
   }
 

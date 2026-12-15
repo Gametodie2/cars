@@ -78,7 +78,7 @@ class Car {
       }
       // driving through red, or past a stop line without stopping, ends the run like hitting a wall
       if (!this.damaged && signs.length && !this.player) { // (you may break the rules yourself)
-        this.ran = brokeRule(this, signs);
+        this.ran = brokeRule(this, signs) && !this.emergency; // (those may)
         if (this.ran) this.damaged = true;
       }
     }
@@ -190,6 +190,7 @@ class Car {
       if (this.controls.right) {
         this.angle -= turn * flip;
       }
+      if (this.controls.steer) this.angle += turn * flip * this.controls.steer; // a tilted phone: any bit of it (game.js)
     }
 
     this.x -= Math.sin(this.angle) * this.speed;

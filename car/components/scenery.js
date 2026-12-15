@@ -60,7 +60,7 @@ class Scenery {
       }
     };
     for (const s of segments) stamp(this.road, s.p1, s.p2, 125);
-    const yards = (this.world.depots || []).map((d) => ({ base: { points: d.yard } }));
+    const yards = [...(this.world.depots || []), ...(this.world.mall ? [this.world.mall] : [])].map((d) => ({ base: { points: d.yard } }));
     for (const { base } of [...this.world.buildings, ...yards]) {
       const p = base.points;
       for (let i = 0; i < 4; i++) stamp(this.house, p[i], p[(i + 1) % 4], 125);

@@ -1,7 +1,7 @@
-/* The time of day: one day lasts four minutes. Everything that depends on it (the colour of the
+/* The time of day: one day lasts fifteen minutes. Everything that depends on it (the colour of the
    light, shadows, whether the lamps are on) is worked out here. */
 class Daylight {
-  static DAY = 240; // seconds
+  static DAY = 900; // seconds
   // hour -> colour of the light
   static TINT = [
     [0, 58, 66, 118], [5, 58, 66, 118], [6.5, 232, 172, 150], [8, 255, 244, 226], [10, 255, 255, 255],

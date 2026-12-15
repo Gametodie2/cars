@@ -45,15 +45,18 @@ class ProfileCard {
     if (person) {
       const kmh = subject.walking && !subject.inside ? Math.round(subject.pace / Person.KMH * 10) / 10 : 0;
       rows.push(["Now", subject.doing]);
+      if (subject.resident && subject.inside) rows.push(["Leaves", town.life.leaves(subject.resident)]);
+      if (subject.builder) rows.push(["Site", `${subject.builder.phase.name}, ${Math.round(subject.builder.phase.k * 100)}%`]);
       rows.push(["Mood", who.mood]);
       rows.push(["Speed", kmh ? `${kmh} km/h` : "standing still"]);
       const family = subject.leader ? [subject.leader] : town.people.filter((p) => p.leader == subject);
       if (family.length) rows.push([subject.leader ? "With" : "Children", family.map((p) => `${p.who.first} (${p.who.age})`).join(", ")]);
     } else {
-      const kind = subject.bus ? `Bus, line ${subject.bus.number}` : subject.truck ? "Truck" : subject == world.player ? "Your car" : subject.emergency ? Town.EMERGENCY[subject.emergency.kind].name : "Car";
+      const kind = subject.bus ? `Bus, line ${subject.bus.number}` : subject.truck ? "Truck" : subject.towTruck ? "Tow truck" : subject.siteTruck ? (subject.model == "mixer" ? "Concrete mixer" : "Dump truck") : subject == world.player ? "Your car" : subject.emergency ? Town.EMERGENCY[subject.emergency.kind].name : "Car";
       rows.push(["Vehicle", kind]);
       if (subject.emergency) rows.push(["Siren", subject.emergency.siren ? "On: the others make way" : "Off"]);
       if (subject.style) rows.push(["Drives", { calm: "Calmly", normal: "Normally", sporty: "Sporty: overtakes sooner" }[subject.style]]);
+      if (subject.purpose) rows.push(["Trip", subject.purpose]);
       rows.push(["Now", BrainPanel.says(subject)]);
       rows.push(["Speed", `${Math.round(Math.abs(subject.speed) * 36)} km/h`]);
       if (!subject.bus && !subject.truck && !subject.player && !subject.emergency) rows.push(["Mood", who.mood]);

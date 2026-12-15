@@ -104,7 +104,7 @@ class Tunnel {
     }
     found.sort((a, b) => b.score - a.score);
     const chosen = [];
-    const busy = (p) => [...[...(world.motorways || []), ...(world.ramps || [])].flat().map((i) => points[i]), ...(world.depots || []).map((d) => d.door)].some((q) => distance(p, q) < 650);
+    const busy = (p) => [...[...(world.motorways || []), ...(world.ramps || [])].flat().map((i) => points[i]), ...[...(world.depots || []), ...(world.mall ? [world.mall] : [])].map((d) => d.door)].some((q) => distance(p, q) < 650);
     for (const { line } of found) {
       if (busy(line[line.length >> 1])) continue;
       const tunnel = new Tunnel(line);
@@ -157,19 +157,31 @@ class TunnelRenderer {
       const [xs, ys] = [all.map((p) => p.x), all.map((p) => p.y)];
       Object.assign(t, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
       t.shades = [20, 40, 60, 80].map((up) => ({ up, points: t.slice(0.12 + up / 200) }));
-      // from the ground up: rock, then grass that gets lighter
-      t.layers = [0, 9, 18, 27, 36].map((up, i) => ({ up, points: t.foot, color: `rgb(${112 + i * 7}, ${104 + i * 7}, ${92 + i * 6})` }));
-      for (let i = 0; i < 9; i++) {
-        const k = i / 8;
-        t.layers.push({ up: 44 + k * 78, points: t.slice(k * 0.92 + 0.001), color: `rgb(${lerp(70, 132, k)}, ${lerp(116, 178, k)}, ${lerp(58, 88, k)})` });
-      }
-      t.bushes = Array.from({ length: 26 }, (_, i) => {
-        const r = (n) => TownRenderer.hash(i + t.middle.x, n);
-        const k = r(1) * 0.8;
-        const edge = t.slice(k);
-        const p = edge[Math.floor(r(2) * edge.length)];
-        return { p: lerp2D(p, t.middle, 0.12), up: 46 + k * 70, size: 12 + r(3) * 14, rock: r(4) > 0.75 };
+      // from the ground up: a rocky foot, then grass. Every slice is as rough as a real hill, and
+      // lit from the north west (the gradient goes on when it is drawn)
+      const { hash } = TownRenderer;
+      const rough = (k, much) => t.slice(k).map((p, i, all) => {
+        const a = i / all.length;
+        const bump = Math.sin(a * 25 + t.middle.x) * 0.5 + Math.sin(a * 47 + t.middle.y + k * 3) * 0.3 + (hash(i, Math.round(k * 20)) - 0.5) * 0.5;
+        // (not where the road goes in)
+        const calm = Math.min(1, Math.min(...t.mouths.map((m) => distance(m.p, p))) / 150 - 0.6);
+        return lerp2D(p, t.middle, -bump * much * Math.max(0, calm));
       });
+      t.layers = [];
+      const ROCK = 3;
+      for (let i = 0; i < ROCK; i++) t.layers.push({ up: i * 11, points: rough(0.001 + i * 0.012, 0.035), color: [118 + i * 10, 108 + i * 9, 92 + i * 8] });
+      const N = 13;
+      for (let i = 0; i < N; i++) {
+        const k = i / (N - 1);
+        t.layers.push({ up: 33 + 92 * Math.sin(k * 1.5), points: rough(0.04 + k * 0.9, 0.05 * (1 - k * 0.5)), grass: lerp(0.7, 1.12, k) });
+      }
+      t.trees = Array.from({ length: 34 }, (_, i) => {
+        const r = (n) => hash(i + t.middle.x, n);
+        const k = r(1) ** 0.7 * 0.8;
+        const edge = t.slice(0.05 + k);
+        const p = lerp2D(edge[Math.floor(r(2) * edge.length)], t.middle, 0.1);
+        return { p, up: 33 + 92 * Math.sin(k * 1.5), size: 13 + r(3) * 15, kind: r(4) > 0.86 ? "rock" : r(4) > 0.45 ? "leaf" : "pine", tone: r(5) };
+      }).filter((b) => t.mouths.every((m) => distance(m.p, b.p) > 75));
     }
   }
 
@@ -186,19 +198,54 @@ class TunnelRenderer {
     for (const t of this.tunnels) t.lit += ((t.holds(car, 25) ? 1 : 0) - t.lit) * (1 - Math.exp(-step * 6));
   }
 
-  // under the cars: the dark inside, with lamps
+  // under the cars: the dark inside, with two rows of lamps, reflectors and escape signs along the walls
   drawInside(ctx, seen, glow) {
     for (const t of this.tunnels) {
       if (!seen(t, 90)) continue;
-      ctx.fillStyle = "rgba(10, 12, 22, 0.62)";
+      ctx.fillStyle = "rgba(12, 14, 24, 0.58)";
       ctx.beginPath();
       TunnelRenderer.#trace(ctx, t.floor);
       ctx.fill();
+      const n = t.line.length - 1;
+      const side = (i) => perpendicular(normalize(subtract(t.line[Math.min(n, i + 1)], t.line[Math.max(0, i - 1)])));
+      // the walls: concrete, with a light band
+      ctx.lineJoin = "round";
+      for (const s of [-1, 1]) {
+        for (const [off, w, c] of [[79, 12, "#4a4b50"], [75, 4, "#c9b48a"], [72, 1.5, "#f2dfb4"]]) {
+          ctx.strokeStyle = c;
+          ctx.lineWidth = w;
+          ctx.lineCap = "butt";
+          ctx.beginPath();
+          t.line.forEach((p, i) => {
+            const q = add(p, scale(side(i), s * off));
+            i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y);
+          });
+          ctx.stroke();
+        }
+        for (let i = 1; i < n; i += 2) {
+          const q = add(t.line[i], scale(side(i), s * 54));
+          ctx.fillStyle = s > 0 ? "#ffe9b0" : "#ff9c5a";
+          ctx.fillRect(q.x - 1.2, q.y - 1.2, 2.4, 2.4);
+          if (i % 10 != 5) continue;
+          const g = add(t.line[i], scale(side(i), s * 73));
+          ctx.fillStyle = "#1fbf6b";
+          ctx.fillRect(g.x - 5, g.y - 3.5, 10, 7);
+          ctx.fillStyle = "#eafff3";
+          ctx.fillRect(g.x - 2.5, g.y - 1, 5, 2);
+        }
+      }
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = 0.5;
-      const lamp = glow("255, 190, 110");
-      for (let i = 2; i < t.line.length; i += 4) ctx.drawImage(lamp, t.line[i].x - 80, t.line[i].y - 80, 160, 160);
+      const lamp = glow("255, 196, 120");
+      for (let i = 1; i < t.line.length; i += 3) {
+        for (const s of [-1, 1]) {
+          const q = add(t.line[i], scale(side(i), s * 27));
+          ctx.globalAlpha = 0.34;
+          ctx.drawImage(lamp, q.x - 62, q.y - 62, 124, 124);
+          ctx.globalAlpha = 0.9;
+          ctx.drawImage(lamp, q.x - 7, q.y - 7, 14, 14);
+        }
+      }
       ctx.restore();
     }
   }
@@ -224,19 +271,54 @@ class TunnelRenderer {
       // there are many layers on top of each other: all together they should be this solid
       const layers = simple ? (t.few ||= t.layers.filter((_, i) => i % 2 == 0 || i == t.layers.length - 1)) : t.layers;
       ctx.globalAlpha = t.lit < 0.01 ? 1 : 1 - (1 - solid) ** (1 / layers.length);
-      for (const { up, points, color } of layers) {
-        ctx.fillStyle = color;
+      for (const layer of layers) {
+        const { up, points } = layer;
+        // the side of the sun is lighter. The gradient is in the world: it can stay
+        if (!layer.paint) {
+          const { base } = (this.season || Seasons.ALL.summer).grass; // the grass (or snow) of the season
+          const color = layer.color || [1, 3, 5].map((i) => parseInt(base.slice(i, i + 2), 16) * layer.grass);
+          const shade = (k) => `rgb(${color.map((v) => Math.max(0, Math.min(255, Math.round(v * k))))})`;
+          layer.paint = ctx.createLinearGradient(t.middle.x - 190, t.middle.y - 230, t.middle.x + 190, t.middle.y + 230);
+          layer.paint.addColorStop(0, shade(1.16));
+          layer.paint.addColorStop(0.5, shade(1));
+          layer.paint.addColorStop(1, shade(0.74));
+        }
+        ctx.fillStyle = layer.paint;
         ctx.beginPath();
         TunnelRenderer.#trace(ctx, points.map((p) => this.raised(p, eye, up)));
         ctx.fill();
       }
-      ctx.globalAlpha = lerp(1, 0.1, t.lit);
-      for (const b of t.bushes) {
-        const p = this.raised(b.p, eye, b.up);
-        for (const [k, color] of b.rock ? [[1, "#7b776e"], [0.65, "#99948a"]] : [[1, "#3c6a33"], [0.72, "#467a3a"]]) {
-          ctx.fillStyle = color;
+      ctx.globalAlpha = lerp(1, 0.08, t.lit);
+      const season = this.season || Seasons.ALL.summer;
+      for (const b of t.trees) {
+        const at = (h) => this.raised(b.p, eye, b.up + h);
+        const dot = (p, r, c) => {
+          ctx.fillStyle = c;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, b.size * k, 0, 7);
+          ctx.arc(p.x, p.y, r, 0, 7);
+          ctx.fill();
+        };
+        const foot = at(0);
+        dot({ x: foot.x + b.size * 0.35, y: foot.y + b.size * 0.35 }, b.size * 0.95, "rgba(18, 34, 16, 0.25)");
+        if (b.kind == "rock") {
+          dot(foot, b.size * 0.8, "#77726a");
+          dot({ x: foot.x - 2, y: foot.y - 2.5 }, b.size * 0.55, "#98928a");
+          dot({ x: foot.x - 3.5, y: foot.y - 4 }, b.size * 0.26, "#b3ada4");
+          continue;
+        }
+        const base = b.kind == "pine" ? [44, 92, 54] : season.leaf(b.tone);
+        const c = (k) => `rgb(${base.map((v) => Math.min(255, Math.round(v * k)))})`;
+        for (let l = 0; l < 4; l++) {
+          const p = at(l * (b.kind == "pine" ? 16 : 9));
+          const r = b.size * (b.kind == "pine" ? 1 - l * 0.24 : 1.05 - l * 0.22);
+          ctx.fillStyle = c(0.72 + l * 0.15);
+          ctx.beginPath();
+          for (let a = 0; a < 7; a++) {
+            const g = a * 0.9 + l + b.tone * 6;
+            const q = { x: p.x + Math.cos(g) * r * 0.48, y: p.y + Math.sin(g) * r * 0.48 };
+            ctx.moveTo(q.x + r * 0.55, q.y);
+            ctx.arc(q.x, q.y, r * 0.55, 0, 7);
+          }
           ctx.fill();
         }
       }
@@ -246,35 +328,139 @@ class TunnelRenderer {
     }
   }
 
-  // the stone wall around the opening
+  // the portal: a concrete wall with an arch, wings along the road, a cornice, and signs over the lanes
   #mouth(ctx, { p, out }, eye) {
     const side = perpendicular(out);
-    const at = (x, up) => this.raised(add(p, scale(side, x)), eye, up);
+    const at = (x, up, o = 0) => this.raised(add(add(p, scale(side, x)), scale(out, o)), eye, up);
     const { MOUTH: W, HEIGHT: H } = Tunnel;
-    if (dot(out, subtract(eye, p)) > 0) {
-      ctx.fillStyle = "#a8a093";
+    const fill = (color, pts) => {
+      ctx.fillStyle = color;
       ctx.beginPath();
-      TunnelRenderer.#trace(ctx, [at(-W, 0), at(W, 0), at(W, H), at(-W, H)]);
+      TunnelRenderer.#trace(ctx, pts);
       ctx.fill();
-      // the opening: round at the top
-      ctx.fillStyle = "#14151b";
-      ctx.beginPath();
-      const arch = [at(-62, 0)];
-      for (let a = 0; a <= 10; a++) arch.push(at(-62 * Math.cos((a / 10) * Math.PI), 18 + 19 * Math.sin((a / 10) * Math.PI)));
-      arch.push(at(62, 0));
-      TunnelRenderer.#trace(ctx, arch);
-      ctx.fill();
+    };
+    // the wings: low walls that hold back the slope, going down away from the portal
+    for (const s of [-1, 1]) {
+      const a = [s * W, 0];
+      const b = [s * (W + 34), 62];
+      fill(s > 0 ? "#8f897d" : "#a39c8f", [at(a[0], 0), at(b[0], 0, b[1]), at(b[0], 10, b[1]), at(a[0], H)]);
+      const [c, d] = [at(a[0], H), at(b[0], 10, b[1])];
+      ctx.lineCap = "round";
+      for (const [w, color] of [[9, "#77716699"], [6, "#c3bcae"]]) {
+        ctx.lineWidth = w;
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(d.x, d.y);
+        ctx.stroke();
+      }
     }
-    // the top of the wall
-    const [a, b] = [at(-W, H), at(W, H)];
-    ctx.lineCap = "round";
-    for (const [width, color] of [[17, "#6d675d"], [13, "#b9b1a3"], [5, "#d3ccbf"]]) {
-      ctx.lineWidth = width;
+    if (dot(out, subtract(eye, p)) > 0) {
+      fill("#aaa296", [at(-W, 0), at(W, 0), at(W, H), at(-W, H)]);
+      // the joints between the stones
+      ctx.strokeStyle = "rgba(70, 64, 54, 0.28)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let z = 9, r = 0; z < H; z += 9, r++) {
+        const [a, b] = [at(-W, z), at(W, z)];
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        for (let x = -W + (r % 2) * 9; x < W; x += 18) {
+          const [c, d] = [at(x, z - 9), at(x, z)];
+          ctx.moveTo(c.x, c.y);
+          ctx.lineTo(d.x, d.y);
+        }
+      }
+      ctx.stroke();
+      const arch = (r, low, high) => {
+        const pts = [at(-r, 0)];
+        for (let a = 0; a <= 14; a++) pts.push(at(-r * Math.cos((a / 14) * Math.PI), low + high * Math.sin((a / 14) * Math.PI)));
+        pts.push(at(r, 0));
+        return pts;
+      };
+      fill("#d8d0c1", arch(82, 15, 27)); // the lining
+      fill("#11131a", arch(76, 13, 24));
+      // the lamps you see going in
+      for (const x of [-27, 27]) {
+        const q = at(x, 30);
+        ctx.fillStyle = "#ffdf9c";
+        ctx.beginPath();
+        ctx.ellipse(q.x, q.y, 4, 2, 0, 0, 7);
+        ctx.fill();
+      }
+    }
+    // the cornice, and the planting on it
+    const line = (z, o, w, color) => {
+      const [a, b] = [at(-W - 3, z, o), at(W + 3, z, o)];
+      ctx.lineCap = "butt";
+      ctx.lineWidth = w;
       ctx.strokeStyle = color;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
-    }
+    };
+    line(H, 0, 19, "#6f695f");
+    line(H + 1, 0, 16, "#bdb5a7");
+    line(H + 2, 3, 5, "#ddd6c9");
+    // over the lanes: the sign for a tunnel, and a green arrow or a red cross
+    const lane = (x, paint) => {
+      const q = at(x, H + 3, 2);
+      ctx.save();
+      ctx.translate(q.x, q.y);
+      ctx.rotate(Math.atan2(side.y, side.x));
+      paint();
+      ctx.restore();
+    };
+    const right = -25; // (the lane that goes in, seen from outside)
+    lane(right, () => {
+      ctx.fillStyle = "#14161b";
+      ctx.beginPath();
+      ctx.roundRect(-8, -8, 16, 16, 2);
+      ctx.fill();
+      ctx.strokeStyle = "#35f07c";
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(0, -5);
+      ctx.lineTo(0, 5);
+      ctx.moveTo(-4, 1);
+      ctx.lineTo(0, 5);
+      ctx.lineTo(4, 1);
+      ctx.stroke();
+    });
+    lane(-right, () => {
+      ctx.fillStyle = "#14161b";
+      ctx.beginPath();
+      ctx.roundRect(-8, -8, 16, 16, 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ff4238";
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-4.5, -4.5);
+      ctx.lineTo(4.5, 4.5);
+      ctx.moveTo(4.5, -4.5);
+      ctx.lineTo(-4.5, 4.5);
+      ctx.stroke();
+    });
+    lane(0, () => {
+      ctx.fillStyle = "#1e5bb8";
+      ctx.beginPath();
+      ctx.roundRect(-9, -8, 18, 16, 2);
+      ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(0, 1, 6, Math.PI, 0);
+      ctx.lineTo(6, 6);
+      ctx.lineTo(-6, 6);
+      ctx.fill();
+      ctx.fillStyle = "#111";
+      ctx.beginPath();
+      ctx.arc(0, 2, 4, Math.PI, 0);
+      ctx.lineTo(4, 6);
+      ctx.lineTo(-4, 6);
+      ctx.fill();
+    });
   }
 }
