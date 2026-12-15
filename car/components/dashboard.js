@@ -5,6 +5,7 @@ class Dashboard {
     this.canvas = canvas;
     this.car = car;
     this.ctx = canvas.getContext("2d");
+    canvas.addEventListener("contextrestored", () => ([this.face, canvas.empty] = [null, true]));
     this.shown = 0; // the speed on the dial, trails the real one so the needle moves smoothly
   }
 
@@ -30,6 +31,17 @@ class Dashboard {
 
     // the face never changes, so paint it once per size
     if (!this.face || this.face.width != this.canvas.width) this.face = this.#paintFace(scale);
+
+    // nothing on it changed since the last frame: leave it as it is
+    const { eyes, controls: c } = car;
+    const stop = eyes.nearest("stop");
+    const look = [
+      this.canvas.width, Math.round(this.shown * 8), eyes.lightColor, !!stop, eyes.stopped, stop ? eyes.stood : 0, eyes.limit,
+      c.forward, c.left, c.reverse, c.right, car.signal && Car.blink() ? car.signal : "",
+    ].join();
+    if (look == this.look && !this.canvas.empty) return;
+    this.look = look;
+    this.canvas.empty = false;
 
     const ctx = this.ctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

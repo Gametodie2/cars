@@ -25,12 +25,14 @@ class MiniMap {
     }
     this.river = new Path2D();
     for (const p of scenery.river) this.river.lineTo(p.x, p.y);
+    this.picture = null;
   }
 
   // the railway: grey, with white dashes
   addRails(points) {
     this.rails = new Path2D();
     points.forEach(([x, y], i) => (i ? this.rails.lineTo(x, y) : this.rails.moveTo(x, y)));
+    this.picture = null;
   }
 
   drawRails(ctx, px = 1) {
@@ -46,6 +48,37 @@ class MiniMap {
     ctx.setLineDash([]);
   }
 
+  /* the whole town, small: the water, the railway and the roads never change, so that is one picture
+     { canvas, x, y: its corner in the world, w, h, dpr } */
+  #town(scaler) {
+    const EDGE = 600; // px of the world around the roads: the water goes on a bit
+    const xs = this.graph.points.map((p) => p.x);
+    const ys = this.graph.points.map((p) => p.y);
+    const x = Math.min(...xs) - EDGE - this.size / scaler / 2;
+    const y = Math.min(...ys) - EDGE - this.size / scaler / 2;
+    const w = Math.max(...xs) + EDGE + this.size / scaler / 2 - x;
+    const h = Math.max(...ys) + EDGE + this.size / scaler / 2 - y;
+    const canvas = document.createElement("canvas");
+    const k = scaler * this.dpr;
+    canvas.width = Math.ceil(w * k);
+    canvas.height = Math.ceil(h * k);
+    canvas.addEventListener("contextrestored", () => (this.picture = null));
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(k, 0, 0, k, -x * k, -y * k);
+    if (this.water) {
+      ctx.fillStyle = ctx.strokeStyle = "#4aa3c7";
+      ctx.fill(this.water);
+      ctx.lineWidth = 120;
+      ctx.stroke(this.river);
+    }
+    this.drawRails(ctx, 1 / scaler);
+    ctx.lineWidth = 3 / scaler;
+    ctx.strokeStyle = "white";
+    ctx.lineCap = "round";
+    ctx.stroke(this.roads);
+    return { canvas, x, y, w: canvas.width / k, h: canvas.height / k, dpr: this.dpr };
+  }
+
   update(viewPoint, cars = [], color = "blue", way = null, depots = []) {
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.ctx.clearRect(0, 0, this.size, this.size);
@@ -58,17 +91,10 @@ class MiniMap {
       scaledViewPoint.y + this.size / 2
     );
     this.ctx.scale(scaler, scaler);
-    if (this.water) {
-      this.ctx.fillStyle = this.ctx.strokeStyle = "#4aa3c7";
-      this.ctx.fill(this.water);
-      this.ctx.lineWidth = 120;
-      this.ctx.stroke(this.river);
-    }
-    this.drawRails(this.ctx, 1 / scaler);
-    this.ctx.lineWidth = 3 / scaler;
-    this.ctx.strokeStyle = "white";
+    if (!this.picture || this.picture.dpr != this.dpr) this.picture = this.#town(scaler);
+    const { canvas, x, y, w, h } = this.picture;
+    this.ctx.drawImage(canvas, x, y, w, h);
     this.ctx.lineCap = "round";
-    this.ctx.stroke(this.roads);
     if (way) {
       this.ctx.strokeStyle = "#4a8cff";
       this.ctx.lineWidth = 4 / scaler;

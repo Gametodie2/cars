@@ -30,7 +30,8 @@ class TownRenderer {
     this.borders = world.roadBorders.map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
     this.markings = world.markings
       .filter((m) => !(m instanceof Start))
-      .map((m) => boxed({ marking: m }, m.poly ? m.poly.points : [m.center]));
+      // (lamp: a light painted on the road, that changes; all other markings always look the same)
+      .map((m) => boxed({ marking: m, lamp: m.draw == Light.prototype.draw }, m.poly ? m.poly.points : [m.center]));
     this.items = [...world.buildings.map((b) => this.#house(b)), ...world.trees.map((t) => this.#tree(t))];
     this.lamps = TownRenderer.lampsOf(world);
     this.tunnels = new TunnelRenderer(world.tunnels, TownRenderer.#raised);
@@ -41,6 +42,41 @@ class TownRenderer {
     this.glows = new Map(); // colour -> picture
     this.grass = null;
     this.beam = null;
+    // what never moves is kept as a picture (groundCache.js): the grass with the water and the
+    // flowers, and on top of what floats there the roads and everything painted on them
+    this.grassLayer = new GroundCache((ctx, view) => this.#paintGrass(ctx, view), true);
+    this.roadLayer = new GroundCache((ctx, view) => this.#paintRoads(ctx, view), false, 88); // (not in the same frame as the grass)
+  }
+
+  // which things are in (or at most m px next to) this piece of the world
+  static #inside(view) {
+    return {
+      seen: (o, m) => o.x1 > view.x0 - m && o.x0 < view.x1 + m && o.y1 > view.y0 - m && o.y0 < view.y1 + m,
+      near: (p, m) => p.x > view.x0 - m && p.x < view.x1 + m && p.y > view.y0 - m && p.y < view.y1 + m,
+    };
+  }
+
+  #paintGrass(ctx, view) {
+    const { near } = TownRenderer.#inside(view);
+    this.#drawGround(ctx, view);
+    this.scenery.drawWater(ctx, view, near, !this.quality.detail);
+  }
+
+  #paintRoads(ctx, view) {
+    const { seen, near } = TownRenderer.#inside(view);
+    const { railway } = this;
+    this.downtown.drawGround(ctx, near);
+    this.homes.drawGardens(ctx, seen, this.tint || TownRenderer.TINT);
+    this.scenery.drawBridges(ctx, near);
+    this.trucks.drawYards(ctx, near);
+    if (railway) this.rails.drawTracks(ctx, railway, seen);
+    this.#drawRoads(ctx, seen);
+    this.#drawIslands(ctx, near);
+    this.homes.drawDrives(ctx, seen);
+    this.motorway.draw(ctx, seen);
+    if (railway) this.rails.drawCrossings(ctx, railway, near);
+    this.trucks.drawBays(ctx, near);
+    if (this.flat) for (const m of this.markings) if (!m.lamp && seen(m, 60)) m.marking.draw(ctx);
   }
 
   // the colours of the season (seasons.js can change them)
@@ -59,8 +95,16 @@ class TownRenderer {
   }
 
   static #trace(ctx, points) {
-    points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
     ctx.closePath();
+  }
+
+  /* the same for something that is only filled: that closes a shape by itself. closePath gets slower
+     and slower in a path with many shapes (all lit windows in town...), so not there */
+  static #outline(ctx, points) {
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
   }
 
   /* ---- what is in town ---- */
@@ -212,55 +256,58 @@ class TownRenderer {
     const w = (ctx.canvas.width / dpr / 2) * zoom;
     const h = (ctx.canvas.height / dpr / 2) * zoom;
     const view = (this.view = { x0: eye.x - w, y0: eye.y - h, x1: eye.x + w, y1: eye.y + h });
-    const seen = (o, m) => o.x1 > view.x0 - m && o.x0 < view.x1 + m && o.y1 > view.y0 - m && o.y0 < view.y1 + m;
-    const near = (p, m) => p.x > view.x0 - m && p.x < view.x1 + m && p.y > view.y0 - m && p.y < view.y1 + m;
+    const { seen, near } = TownRenderer.#inside(view);
 
-    const items = this.items.filter((i) => seen(i, 320));
+    // things that stand up lean away from the middle of the screen, so what is outside it stays
+    // outside; only its shadow can fall into view
+    const shady = this.items.filter((i) => seen(i, 200));
+    const items = shady.filter((i) => seen(i, 40));
     for (const i of items) i.away = i.house ? TownRenderer.#away(i.points, eye) : distance(i.center, eye) - i.size / 3;
     items.sort((a, b) => b.away - a.away); // far to near
     const visible = {
       items,
-      markings: this.markings.filter((m) => seen(m, 60)).map((m) => m.marking),
+      shady,
+      markings: this.markings.filter((m) => seen(m, 60)),
       lamps: this.lamps.filter((l) => near(l, 260)),
       cars: cars.filter((c) => near(c, 350)),
       people: people.filter((p) => !p.inside && near(p, 30)),
     };
 
-    this.#drawGround(ctx);
-    this.scenery.drawGround(ctx, view, near);
-    this.downtown.drawGround(ctx, near);
-    this.homes.drawGardens(ctx, seen, this.tint || TownRenderer.TINT);
-    this.scenery.drawBridges(ctx, near);
-    this.trucks.drawYards(ctx, near);
-    if (railway) this.rails.drawTracks(ctx, railway, seen);
-    this.#drawRoads(ctx, seen);
-    this.#drawIslands(ctx, near);
-    this.homes.drawDrives(ctx, seen, this.quality.shadows ? this.daylight.shadow : null);
-    this.motorway.draw(ctx);
+    // the colours of the traffic flow and the blue line of a truck go under what is painted on the road
+    const route = bestCar.truck || bestCar.bus;
+    this.flat = !this.heat && !route;
+    this.railway = railway;
+    const now = performance.now();
+    const sharp = dpr / zoom;
+    const { detail } = this.quality;
+    this.grassLayer.draw(ctx, eye, sharp, "" + detail, now);
+    this.scenery.drawGround(ctx, view, near, detail > 0);
+    this.roadLayer.draw(ctx, eye, sharp, detail + "," + this.flat, now);
+    this.downtown.drawAlive(ctx, near);
+    this.homes.drawParked(ctx, seen, this.quality.shadows ? this.daylight.shadow : null);
     if (this.heat) this.#drawHeat(ctx, near);
-    if (railway) this.rails.drawCrossings(ctx, railway, near);
-    this.trucks.drawBays(ctx, near);
     this.tunnels.look(bestCar);
-    this.tunnels.drawInside(ctx, near, (c) => this.#glow(c));
-    if (bestCar.truck || bestCar.bus) this.trucks.drawRoute(ctx, bestCar);
-    for (const m of visible.markings) m.draw(ctx);
+    this.tunnels.drawInside(ctx, seen, (c) => this.#glow(c));
+    if (route) this.trucks.drawRoute(ctx, bestCar);
+    for (const m of visible.markings) if (m.lamp || !this.flat) m.marking.draw(ctx);
     this.#drawShadows(ctx, visible);
-    this.tunnels.drawShadows(ctx, near, this.daylight.shadow);
-    for (const p of visible.people) p.draw(ctx);
+    this.tunnels.drawShadows(ctx, seen, this.daylight.shadow);
+    const tiny = zoom / dpr > 2.4; // from this far away people are a few pixels: no arms and legs
+    for (const p of visible.people) p.draw(ctx, tiny);
     if (senses) this.#drawSenses(ctx, bestCar);
     else this.#drawMark(ctx, bestCar);
     for (const c of visible.cars) if (!c.above) this.#drawCar(ctx, c);
     if (railway) this.rails.drawTrains(ctx, railway, near);
     this.motorway.drawBridges(ctx, near);
     for (const c of visible.cars) if (c.above) this.#drawCar(ctx, c);
-    for (const m of visible.markings) if (m.drawAbove) m.drawAbove(ctx);
+    for (const m of visible.markings) if (m.marking.drawAbove) m.marking.drawAbove(ctx);
     if (this.map && this.map.closed.size) this.#drawRoadworks(ctx, near);
     for (const c of visible.cars) if (c.truck) this.trucks.drawBusy(ctx, c);
     this.buses.drawStops(ctx, this.stops, near);
     this.trucks.drawDepots(ctx, near, eye);
     if (railway) this.rails.drawStations(ctx, railway, near, eye);
     this.#drawLampPosts(ctx, visible.lamps, eye);
-    this.tunnels.drawHills(ctx, near, eye);
+    this.tunnels.drawHills(ctx, seen, eye, !detail);
     for (const i of items) {
       if (i.house) this.#drawHouse(ctx, i, eye);
       else this.#drawTree(ctx, i, eye);
@@ -434,9 +481,9 @@ class TownRenderer {
     return tile;
   }
 
-  #drawGround(ctx) {
+  #drawGround(ctx, view) {
     if (!this.grass) this.grass = ctx.createPattern(TownRenderer.#grassTile(this.season), "repeat");
-    const { x0, y0, x1, y1 } = this.view;
+    const { x0, y0, x1, y1 } = view;
     ctx.fillStyle = this.grass;
     ctx.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
   }
@@ -605,13 +652,13 @@ class TownRenderer {
     return (i.shadow = TownRenderer.#hull(points));
   }
 
-  #drawShadows(ctx, { items, cars, people }) {
+  #drawShadows(ctx, { shady, cars, people }) {
     const { shadow } = this.daylight;
     if (shadow.alpha < 0.02 || !this.quality.shadows) return;
     const color = `rgba(16, 22, 48, ${shadow.alpha})`;
     ctx.fillStyle = color;
     ctx.beginPath(); // all in one path, so overlapping shadows don't get darker
-    for (const i of items) TownRenderer.#trace(ctx, this.#shadowOf(i, shadow));
+    for (const i of shady) TownRenderer.#outline(ctx, this.#shadowOf(i, shadow));
     for (const c of cars.flatMap((c) => (c.trailer ? [c, c.trailer] : [c]))) {
       const sin = Math.sin(c.angle);
       const cos = Math.cos(c.angle);
@@ -623,7 +670,7 @@ class TownRenderer {
           pts.push({ x: c.x + x * cos + y * sin + shadow.x * up, y: c.y - x * sin + y * cos + shadow.y * up });
         }
       }
-      TownRenderer.#trace(ctx, TownRenderer.#hull(pts));
+      TownRenderer.#outline(ctx, TownRenderer.#hull(pts));
     }
     ctx.fill();
     ctx.lineCap = "round";
@@ -801,21 +848,34 @@ class TownRenderer {
       const gable = b.tower ? null : i == 0 ? ridge[0] : i == 2 ? ridge[1] : null;
       walls.push({ i, quad: [p, b.points[j], top[j], top[i]], gable });
     });
-    if (b.tower) return { walls, roof: [{ quad: top, n: new Point(0, 0) }] };
+    const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const list of [b.points, top, ridge]) {
+      for (const p of list) {
+        box.x0 = Math.min(box.x0, p.x);
+        box.y0 = Math.min(box.y0, p.y);
+        box.x1 = Math.max(box.x1, p.x);
+        box.y1 = Math.max(box.y1, p.y);
+      }
+    }
+    if (b.tower) return { walls, box, roof: [{ quad: top, n: new Point(0, 0) }] };
     const roof = [
-      { quad: [top[0], top[3], ridge[1], ridge[0]], n: b.normals[3] },
-      { quad: [top[1], top[2], ridge[1], ridge[0]], n: b.normals[1] },
+      { quad: [top[0], top[3], ridge[1], ridge[0]], i: 3, n: b.normals[3] },
+      { quad: [top[1], top[2], ridge[1], ridge[0]], i: 1, n: b.normals[1] },
     ];
     // the slope on the far side goes first
     const facing = (r) => dot(r.n, subtract(eye, b.middle));
     roof.sort((p, q) => facing(p) - facing(q));
-    return { walls, roof };
+    return { walls, box, roof };
   }
 
   // two rows of windows in a wall
   static #windows(b, { i, quad }) {
     const [a, c, d, e] = quad;
-    const at = (u, v) => lerp2D(lerp2D(a, c, u), lerp2D(e, d, u), v);
+    const at = (u, v) => {
+      const x = a.x + (c.x - a.x) * u;
+      const y = a.y + (c.y - a.y) * u;
+      return { x: x + (e.x + (d.x - e.x) * u - x) * v, y: y + (e.y + (d.y - e.y) * u - y) * v };
+    };
     const count = Math.max(1, Math.round(b.lengths[i] / (b.tower ? 34 : 50)));
     const du = (b.tower ? 0.36 : 0.24) / count;
     const out = [];
@@ -831,23 +891,41 @@ class TownRenderer {
     return out;
   }
 
-  #drawHouse(ctx, b, eye) {
-    b.shape = this.#shape(b, eye);
+  // the colours of a house in this light; kept until the sun has moved on a bit
+  #houseLight(b) {
     const { shadow } = this.daylight;
+    const key = Math.round(shadow.x * 200) * 1000 + Math.round(shadow.y * 200);
+    if (b.light && b.light.key == key) return b.light;
     const sun = normalize(new Point(-shadow.x, -shadow.y)); // towards the sun
     const rgb = (c, k) => `rgb(${c.map((v) => Math.min(255, Math.round(v * k)))})`;
     const lit = (n, low, high) => lerp(low, high, (dot(n, sun) + 1) / 2);
+    const snow = this.season.snow;
+    const roof = snow ? [228, 234, 240] : b.roof; // snow on it
+    return (b.light = {
+      key,
+      walls: b.normals.map((n) => rgb(b.wall, lit(n, 0.72, 1.05))),
+      roofs: b.normals.map((n) => {
+        const k = lit(n, 0.74, 1.1);
+        return { fill: rgb(roof, k), edge: snow ? rgb(b.roof, k * 0.84) : rgb(roof, k * 0.84) };
+      }),
+    });
+  }
+
+  #drawHouse(ctx, b, eye) {
+    b.shape = this.#shape(b, eye);
+    const light = this.#houseLight(b);
+    const { detail, windows } = this.quality;
     ctx.lineJoin = "round";
     for (const wall of b.shape.walls) {
       const [p, q, r, s] = wall.quad;
-      ctx.fillStyle = ctx.strokeStyle = rgb(b.wall, lit(b.normals[wall.i], 0.72, 1.05));
+      ctx.fillStyle = ctx.strokeStyle = light.walls[wall.i];
       ctx.lineWidth = 1;
       ctx.beginPath();
       TownRenderer.#trace(ctx, wall.gable ? [p, q, r, wall.gable, s] : wall.quad);
       ctx.fill();
       ctx.stroke();
-      wall.windows = TownRenderer.#windows(b, wall);
-      if (!this.quality.detail) continue;
+      wall.windows = detail || (windows && this.daylight.dark > 0.05) ? TownRenderer.#windows(b, wall) : [];
+      if (!detail) continue;
       ctx.fillStyle = b.glass || "#5c7386";
       ctx.strokeStyle = b.tower ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.75)";
       ctx.lineWidth = b.tower ? 1 : 2;
@@ -857,18 +935,16 @@ class TownRenderer {
       ctx.fill();
     }
     if (b.tower) return Downtown.drawRoof(ctx, b);
-    for (const { quad, n } of b.shape.roof) {
-      const k = lit(n, 0.74, 1.1);
-      const roof = this.season.snow ? [228, 234, 240] : b.roof; // snow on it
-      ctx.fillStyle = rgb(roof, k);
-      ctx.strokeStyle = this.season.snow ? rgb(b.roof, k * 0.84) : rgb(roof, k * 0.84);
+    for (const { quad, i } of b.shape.roof) {
+      ctx.fillStyle = light.roofs[i].fill;
+      ctx.strokeStyle = light.roofs[i].edge;
       ctx.lineWidth = 5;
       ctx.beginPath();
       TownRenderer.#trace(ctx, quad);
       ctx.fill();
       ctx.stroke();
       // rows of tiles
-      if (!this.quality.detail) continue;
+      if (!detail) continue;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let t = 0.2; t < 0.95; t += 0.2) {
@@ -961,7 +1037,7 @@ class TownRenderer {
       for (const b of visible.items) {
         if (!b.house) continue;
         g.beginPath();
-        for (const { quad } of [...b.shape.walls, ...b.shape.roof]) TownRenderer.#trace(g, quad);
+        for (const { quad } of [...b.shape.walls, ...b.shape.roof]) TownRenderer.#outline(g, quad);
         g.fill();
       }
     }
@@ -983,23 +1059,31 @@ class TownRenderer {
     ctx.globalAlpha = dark;
     ctx.fillStyle = "#ffd27a";
     ctx.beginPath();
-    items.forEach((b, n) => {
-      if (!b.house || !this.quality.windows) return;
+    for (let n = 0; n < items.length && this.quality.windows; n++) {
+      const b = items[n];
+      if (!b.house) continue;
       // a house or tree closer by may stand in front of a window
       const M = 170;
-      const others = items.slice(n + 1).filter((o) => o.x0 < b.x1 + M && o.x1 > b.x0 - M && o.y0 < b.y1 + M && o.y1 > b.y0 - M);
+      const others = [];
+      for (let k = n + 1; k < items.length; k++) {
+        const o = items[k];
+        if (o.x0 < b.x1 + M && o.x1 > b.x0 - M && o.y0 < b.y1 + M && o.y1 > b.y0 - M) others.push(o);
+      }
       for (const wall of b.shape.walls) {
         for (const { quad, id } of wall.windows) {
           if (TownRenderer.hash(b.middle.x + id, b.middle.y) > 0.5) continue; // nobody home
-          const c = average(quad[0], quad[2]);
-          if (!others.some((o) => TownRenderer.#covers(o, c))) TownRenderer.#trace(ctx, quad);
+          const x = (quad[0].x + quad[2].x) / 2;
+          const y = (quad[0].y + quad[2].y) / 2;
+          let hidden = false;
+          for (let k = 0; k < others.length && !hidden; k++) hidden = TownRenderer.#covers(others[k], x, y);
+          if (!hidden) TownRenderer.#outline(ctx, quad);
         }
       }
-    });
+    }
     ctx.fill();
     ctx.globalCompositeOperation = "lighter";
     for (const l of lamps) this.#spot(ctx, l.head, "255, 215, 150", 26);
-    for (const m of markings) {
+    for (const { marking: m } of markings) {
       if (!(m instanceof Light) || !TownRenderer.LAMPS[m.state]) continue;
       const t = { green: 0.2, yellow: 0.5, red: 0.8 }[m.state]; // where Light.draw puts it
       const p = add(m.center, scale(perpendicular(m.directionVector), m.width * (0.5 - t)));
@@ -1008,9 +1092,12 @@ class TownRenderer {
     ctx.restore();
   }
 
-  // is point p behind this house or tree?
-  static #covers(o, p) {
-    if (!o.house) return distance(o.center, p) < 60;
-    return [...o.shape.walls, ...o.shape.roof].some(({ quad }) => inPolygon(p, quad));
+  // is point x, y behind this house or tree?
+  static #covers(o, x, y) {
+    if (!o.house) return (o.center.x - x) ** 2 + (o.center.y - y) ** 2 < 3600;
+    const { box } = o.shape;
+    if (x < box.x0 || x > box.x1 || y < box.y0 || y > box.y1) return false;
+    const p = { x, y };
+    return o.shape.walls.some((w) => inPolygon(p, w.quad)) || o.shape.roof.some((r) => inPolygon(p, r.quad));
   }
 }

@@ -34,6 +34,7 @@ function layout() {
   document.body.style.setProperty("--hud", hud + "px");
   dashboardCanvas.width = dashboardCanvas.height = Math.round(hud * Math.min(window.devicePixelRatio || 1, 2));
   dashboardCanvas.style.width = dashboardCanvas.style.height = hud + "px";
+  dashboardCanvas.empty = true; // a new size wipes it: draw it again
   if (viewport) {
     viewport.center = new Point(w / 2, h / 2);
     viewport.dpr = dpr;
@@ -422,14 +423,23 @@ function step() {
    their last two places. `t` is how far; returns a function that puts everything back. */
 const PLACE = ["x", "y", "angle", "heading"];
 const movers = () => [...allCars(), ...town.cars.filter((c) => c.trailer).map((c) => c.trailer), ...town.people];
-const placeOf = ({ x, y, angle, heading }) => ({ x, y, angle, heading });
+// remember where o is, in the same object every time
+function keepPlace(o, name) {
+  const p = (o[name] ||= { x: 0, y: 0, angle: 0, heading: 0 });
+  p.x = o.x;
+  p.y = o.y;
+  p.angle = o.angle;
+  p.heading = o.heading;
+}
 function between(t) {
   const moved = movers().filter((o) => o.was);
-  const now = moved.map(placeOf);
   for (const o of moved) {
+    keepPlace(o, "now");
     for (const k of PLACE) if (o[k] !== undefined) o[k] = lerp(o.was[k], o[k], t);
   }
-  return () => moved.forEach((o, i) => Object.assign(o, now[i]));
+  return () => {
+    for (const o of moved) for (const k of PLACE) o[k] = o.now[k];
+  };
 }
 
 /* ---- the tools: time, traffic flow, roadworks, emergencies, numbers ---- */
@@ -534,7 +544,7 @@ function animate(time) {
     // (paused: no steps, and everything stays where it is drawn now; 2x and 4x: more steps a frame)
     if (!clock.paused) behind = Math.min(behind + seconds * clock.speed, STEP * 4 * clock.speed);
     for (; behind >= STEP; behind -= STEP) {
-      for (const o of movers()) o.was = placeOf(o);
+      for (const o of movers()) keepPlace(o, "was");
       world.tickLights();
       step();
     }

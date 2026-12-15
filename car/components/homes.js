@@ -131,8 +131,8 @@ class HomeRenderer {
     for (const g of list) this.#thing(ctx, g);
   }
 
-  // the drives and the cars on them: after the roads
-  drawDrives(ctx, seen, shadow) {
+  // the drives: after the roads
+  drawDrives(ctx, seen) {
     const list = this.drives.filter((d) => seen(d, 40));
     if (!list.length) return;
     ctx.beginPath();
@@ -142,8 +142,12 @@ class HomeRenderer {
     ctx.lineWidth = 2;
     ctx.strokeStyle = "rgba(90, 84, 72, 0.35)";
     ctx.stroke();
-    for (const d of list) {
-      if (!d.car) continue;
+  }
+
+  // and the cars on them
+  drawParked(ctx, seen, shadow) {
+    for (const d of this.drives) {
+      if (!d.car || !seen(d, 40)) continue;
       const pic = Vehicles.picture(d.car.model, d.car.color);
       ctx.save();
       ctx.translate(d.spot.x, d.spot.y);

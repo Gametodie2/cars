@@ -20,6 +20,31 @@ function signsOf(world) {
   return signs;
 }
 
+/* The signs that may be near a place, in the same order as in the list: they never move, so they are
+   sorted into squares once. Everything up to SIGNS_NEAR px away is in it (and some that are further) */
+const SIGNS_NEAR = SIGHT + 60;
+const signSquares = new WeakMap(); // list of signs -> square -> signs
+const NO_SIGNS = [];
+function signsNear(signs, p) {
+  let squares = signSquares.get(signs);
+  if (!squares) {
+    squares = new Map();
+    for (const s of signs) {
+      const x = Math.floor(s.line[0].x / SIGNS_NEAR);
+      const y = Math.floor(s.line[0].y / SIGNS_NEAR);
+      for (let i = -1; i <= 1; i++) {
+        for (let j = -1; j <= 1; j++) {
+          const key = (x + i) * 65536 + (y + j);
+          if (!squares.has(key)) squares.set(key, []);
+          squares.get(key).push(s);
+        }
+      }
+    }
+    signSquares.set(signs, squares);
+  }
+  return squares.get(Math.floor(p.x / SIGNS_NEAR) * 65536 + Math.floor(p.y / SIGNS_NEAR)) || NO_SIGNS;
+}
+
 class SignSensor {
   static RAYS = 5;
   static SPREAD = 0.3; // rad
@@ -50,7 +75,11 @@ class SignSensor {
   lookForCars(cars) {
     const { car } = this;
     this.carHit = null;
+    const [fx, fy] = [-Math.sin(car.angle), -Math.cos(car.angle)];
     const inFront = cars.filter((c) => {
+      // too far away, or behind it: no ray gets there
+      const [dx, dy] = [c.x - car.x, c.y - car.y];
+      if (dx * dx + dy * dy > (SIGHT + 70) ** 2 || dx * fx + dy * fy < -70) return false;
       if (!c.polygon || Math.cos(c.angle - car.angle) <= 0.4) return false;
       // on the motorway and on wide roads: only those in its own lane
       return !((car.fast && c.fast) || (car.wide && c.wide)) || Math.abs((c.x - car.x) * Math.cos(car.angle) - (c.y - car.y) * Math.sin(car.angle)) < 36;
@@ -63,11 +92,11 @@ class SignSensor {
       const from = this.from;
       const to = { x: from.x - Math.sin(a) * reach, y: from.y - Math.cos(a) * reach };
       for (const c of inFront) {
-        c.polygon.forEach((p, k) => {
-          const t = getIntersection(from, to, p, c.polygon[(k + 1) % 4]);
-          const away = t && t.offset * reach;
-          if (t && (!this.carHit || away < this.carHit.away)) this.carHit = { x: t.x, y: t.y, away };
-        });
+        for (let k = 0; k < c.polygon.length; k++) {
+          const t = hitOffset(from, to, c.polygon[k], c.polygon[(k + 1) % 4]);
+          const away = t * reach;
+          if (t >= 0 && (!this.carHit || away < this.carHit.away)) this.carHit = { x: lerp(from.x, to.x, t), y: lerp(from.y, to.y, t), away };
+        }
       }
     }
   }
@@ -75,7 +104,7 @@ class SignSensor {
   look(roadBorders, signs) {
     const { car } = this;
     const heading = { x: -Math.sin(car.angle), y: -Math.cos(car.angle) };
-    const inReach = signs.filter(
+    const inReach = signsNear(signs, car).filter(
       (s) => Math.abs(s.line[0].x - car.x) < SIGHT + 60 && Math.abs(s.line[0].y - car.y) < SIGHT + 60 &&
         s.front.x * heading.x + s.front.y * heading.y > 0.7
     );
@@ -93,8 +122,8 @@ class SignSensor {
       if (!inReach.length) continue;
       let wall = 1;
       for (const b of roadBorders) {
-        const t = getIntersection(ray[0], ray[1], b[0], b[1]);
-        if (t && t.offset < wall) wall = t.offset;
+        const t = hitOffset(ray[0], ray[1], b[0], b[1]);
+        if (t >= 0 && t < wall) wall = t;
       }
       for (const s of inReach) {
         if (s.kind == "limit") continue;
@@ -241,7 +270,7 @@ function brokeRule(car, signs) {
   let onLine = null;
   const hx = -Math.sin(car.angle);
   const hy = -Math.cos(car.angle);
-  for (const s of signs) {
+  for (const s of signsNear(signs, car)) {
     if (Math.abs(s.line[0].x - car.x) > 120 || Math.abs(s.line[0].y - car.y) > 120) continue;
     if (s.kind == "arrow" || s.kind == "limit") continue;
     if (s.front.x * hx + s.front.y * hy < 0.7) continue;

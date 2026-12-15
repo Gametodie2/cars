@@ -68,11 +68,50 @@ class Downtown {
     ctx.fill();
   }
 
-  drawGround(ctx, near) {
+  #inSight(near) {
     const { centre } = this;
-    if (!centre || !near(centre.hub || { x: 4400, y: 7900 }, centre.hub ? 1700 : 1100)) return;
-    const { park, plaza, pond } = centre;
+    return centre && near(centre.hub || { x: 4400, y: 7900 }, centre.hub ? 1700 : 1100);
+  }
+
+  // what moves in the centre, every frame: the rings in the fountain and the ducks in the pond
+  drawAlive(ctx, near) {
+    if (!this.#inSight(near)) return;
+    const { plaza, pond } = this.centre;
     const time = performance.now() / 1000;
+    const [p0, p2] = [plaza[0], plaza[2]];
+    const mid = { x: (p0.x + p2.x) / 2, y: (p0.y + p2.y) / 2 };
+    if (near(mid, 80)) {
+      for (let k = 0; k < 3; k++) {
+        const t = (time * 0.5 + k / 3) % 1;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${0.6 * (1 - t)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(mid.x, mid.y, 12 + t * 42, 0, 7);
+        ctx.stroke();
+      }
+      Downtown.#dot(ctx, mid.x, mid.y, 15, "#b9b2a2");
+      Downtown.#dot(ctx, mid.x, mid.y, 8, "#eef8ff");
+    }
+    if (!near(pond, 120)) return;
+    for (let k = 0; k < 5; k++) {
+      const a = time * 0.12 + k * 1.25;
+      const r = 46 + (k % 3) * 18;
+      ctx.save();
+      ctx.translate(pond.x + Math.cos(a) * r, pond.y + Math.sin(a) * r * 0.85);
+      ctx.rotate(a + Math.PI / 2);
+      ctx.fillStyle = k % 2 ? "#8a6a45" : "#f3efe4";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 8, 5, 0, 0, 7);
+      ctx.fill();
+      Downtown.#dot(ctx, 7, 0, 3.4, k % 2 ? "#2c6e49" : "#f3efe4");
+      ctx.restore();
+    }
+  }
+
+  // the square and the park: what never moves (groundCache.js keeps the picture)
+  drawGround(ctx, near) {
+    if (!this.#inSight(near)) return;
+    const { park, plaza, pond } = this.centre;
 
     // the square: paving stones, a fountain, benches and flowers
     ctx.save();
@@ -92,16 +131,6 @@ class Downtown {
     ctx.stroke();
     const mid = { x: (p0.x + p2.x) / 2, y: (p0.y + p2.y) / 2 };
     for (const [r, color] of [[104, "rgba(150, 128, 98, 0.35)"], [72, "#8e8778"], [66, "#b9b2a2"], [58, "#4aa3cf"]]) Downtown.#dot(ctx, mid.x, mid.y, r, color);
-    for (let k = 0; k < 3; k++) {
-      const t = (time * 0.5 + k / 3) % 1;
-      ctx.strokeStyle = `rgba(255, 255, 255, ${0.6 * (1 - t)})`;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(mid.x, mid.y, 12 + t * 42, 0, 7);
-      ctx.stroke();
-    }
-    Downtown.#dot(ctx, mid.x, mid.y, 15, "#b9b2a2");
-    Downtown.#dot(ctx, mid.x, mid.y, 8, "#eef8ff");
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * 6.283 + 0.39;
       ctx.save();
@@ -147,19 +176,6 @@ class Downtown {
       ctx.beginPath();
       ctx.ellipse(pond.x, pond.y, r, r * 0.92, 0.3, 0, 7);
       ctx.fill();
-    }
-    for (let k = 0; k < 5; k++) {
-      const a = time * 0.12 + k * 1.25;
-      const r = 46 + (k % 3) * 18;
-      ctx.save();
-      ctx.translate(pond.x + Math.cos(a) * r, pond.y + Math.sin(a) * r * 0.85);
-      ctx.rotate(a + Math.PI / 2);
-      ctx.fillStyle = k % 2 ? "#8a6a45" : "#f3efe4";
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 8, 5, 0, 0, 7);
-      ctx.fill();
-      Downtown.#dot(ctx, 7, 0, 3.4, k % 2 ? "#2c6e49" : "#f3efe4");
-      ctx.restore();
     }
     ctx.restore();
     Downtown.#trace(ctx, park);

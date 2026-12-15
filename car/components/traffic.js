@@ -195,7 +195,7 @@ class Town {
     for (let i = -1; i <= 1; i++) {
       for (let j = -1; j <= 1; j++) {
         const list = this.crowd.get((x + i) * 65536 + (y + j));
-        if (list) out.push(...list);
+        if (list) for (const o of list) if (o != p) out.push(o);
       }
     }
     return out;
@@ -360,10 +360,13 @@ class Town {
       this.crowd.get(k).push(p);
     }
     const traffic = [...this.cars, ...trailers];
-    for (const p of this.people) p.update(traffic, this.#crowdAround(p));
+    // (children follow their parent, and at the zebra crossing you just go on: they mind nobody)
+    for (const p of this.people) p.update(traffic, p.leader || p.inside || p.state != "path" ? [] : this.#crowdAround(p));
     this.outdoors = this.people.filter((p) => !p.inside);
     this.#sirens();
     this.quiet ||= this.signs.filter((s) => s.kind != "light" && s.kind != "stop"); // what a siren may drive past
+    const crossing = this.outdoors.filter((p) => p.onRoad); // the only ones a car has to mind
+    const all = this.extra ? [...this.cars, this.extra] : this.cars;
     for (const car of this.cars) {
       // off the road it thought it was on (it took another way at a junction): where is it?
       if (car.nav.lost(car)) car.nav.relocate(car);
@@ -388,8 +391,13 @@ class Town {
       // making way: stop, and a car with its siren on goes past (it and those cars don't bump)
       if (car.yields) car.wait = Math.min(car.wait ?? Infinity, 30);
       const siren = car.emergency && car.emergency.siren;
-      const others = (this.extra ? [...this.cars, this.extra] : this.cars).filter((c) => c != car && (c.level || 0) == car.level && distance(c, car) < 500 && c != car.ghost && c.ghost != car);
-      car.update(borders, others.flatMap((c) => (c.trailer ? [c, c.trailer] : [c])), siren ? this.quiet : this.signs, this.outdoors);
+      const others = [];
+      for (const c of all) {
+        if (c == car || (c.level || 0) != car.level || (c.x - car.x) ** 2 + (c.y - car.y) ** 2 >= 250000 || c == car.ghost || c.ghost == car) continue;
+        others.push(c);
+        if (c.trailer) others.push(c.trailer);
+      }
+      car.update(borders, others, siren ? this.quiet : this.signs, crossing);
       // with the siren on, through a junction: carefully, the others may not have seen it
       if (siren && car.next && car.next.away < 220 && car.next.away > -40) car.speed = Math.min(car.speed, 1.1);
       if (car.trailer) car.trailer.update();

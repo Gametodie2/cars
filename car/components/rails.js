@@ -325,10 +325,24 @@ class RailRenderer {
     });
   }
 
+  /* the part of a track in sight, with a few points more at both ends, and how far along the line it
+     starts (`from`), so the sleepers stay in the same place; null: none of it */
+  static #part(t, seen) {
+    const { points } = t;
+    if (!t.marks) {
+      t.marks = [0];
+      for (let i = 1; i < points.length; i++) t.marks.push(t.marks[i - 1] + distance(points[i - 1], points[i]));
+    }
+    const visible = (p) => seen({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }, 80);
+    const first = points.findIndex(visible);
+    if (first < 0) return null;
+    const start = Math.max(0, first - 3);
+    return { points: points.slice(start, points.findLastIndex(visible) + 4), from: t.marks[start] };
+  }
+
   // the ballast, the sleepers and the rails: before the roads, which go over them
   drawTracks(ctx, railway, seen) {
-    const tracks = railway.tracks.filter((t) => seen(t, 200));
-    if (!tracks.length) return;
+    const tracks = railway.tracks.filter((t) => seen(t, 200)).map((t) => RailRenderer.#part(t, seen)).filter(Boolean);
     ctx.lineJoin = ctx.lineCap = "round";
     for (const [width, color] of [[74, "#a39b8f"], [62, "#b5ad9f"]]) {
       ctx.lineWidth = width;
@@ -338,9 +352,12 @@ class RailRenderer {
         ctx.stroke();
       }
     }
-    this.#rails(ctx, tracks.map((t) => t.points));
+    this.#rails(ctx, tracks);
     // the platforms and the stations
-    for (const s of railway.stations) this.#platform(ctx, railway, s);
+    for (const s of railway.stations) {
+      const { x, y } = railway.at((s.s0 + s.s1) / 2);
+      if (seen({ x0: x, y0: y, x1: x, y1: y }, 500)) this.#platform(ctx, railway, s);
+    }
     // a buffer stop at both ends
     for (const s of [8, railway.length - 8]) {
       const p = railway.at(s);
@@ -362,17 +379,19 @@ class RailRenderer {
     ctx.lineWidth = 30;
     ctx.strokeStyle = "#8a8278";
     ctx.setLineDash([5, 8]);
-    for (const p of lines) {
-      RailRenderer.#path(ctx, p);
+    for (const { points, from } of lines) {
+      ctx.lineDashOffset = from;
+      RailRenderer.#path(ctx, points);
       ctx.stroke();
     }
+    ctx.lineDashOffset = 0;
     ctx.setLineDash([]);
     for (const [w, c] of [[3.4, "#5b6068"], [1.3, "#d6dade"]]) {
       ctx.lineWidth = w;
       ctx.strokeStyle = c;
-      for (const p of lines) {
+      for (const { points } of lines) {
         for (const k of [-8, 8]) {
-          RailRenderer.#path(ctx, RailRenderer.#offset(p, k));
+          RailRenderer.#path(ctx, RailRenderer.#offset(points, k));
           ctx.stroke();
         }
       }

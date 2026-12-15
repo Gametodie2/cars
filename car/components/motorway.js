@@ -26,16 +26,10 @@ class MotorwayRenderer {
       const h = normalize(subtract(q, p));
       return [add(p, scale(h, 72)), subtract(p, scale(h, 50))];
     });
-    const shape = (list) => {
-      const path = new Path2D();
-      for (const [a, b] of list) {
-        path.moveTo(a.x, a.y);
-        path.lineTo(b.x, b.y);
-      }
-      return path;
-    };
-    this.main = shape(motorways);
-    this.slips = shape(slips);
+    // every piece with the box around it, to draw only those in sight
+    const boxed = (list) => list.map(([a, b]) => ({ a, b, x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) }));
+    this.main = boxed(motorways);
+    this.slips = boxed(slips);
     this.bridges = get(world.bridges);
     this.signs = this.#findSigns(points, world, motorways);
     this.exists = motorways.length > 0;
@@ -59,16 +53,27 @@ class MotorwayRenderer {
     return signs;
   }
 
-  draw(ctx) {
+  draw(ctx, seen) {
     if (!this.exists) return;
+    const shape = (list) => {
+      const path = new Path2D();
+      for (const o of list) {
+        if (!seen(o, 80)) continue;
+        path.moveTo(o.a.x, o.a.y);
+        path.lineTo(o.b.x, o.b.y);
+      }
+      return path;
+    };
+    const all = shape(this.main);
+    const ramps = shape(this.slips);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     const line = (main, slips, color) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = main;
-      ctx.stroke(this.main);
+      ctx.stroke(all);
       ctx.lineWidth = slips;
-      ctx.stroke(this.slips);
+      ctx.stroke(ramps);
     };
     line(142, 108, "#7e8a6a"); // the verge
     line(136, 100, "#b9bfc6"); // the crash barrier
@@ -79,7 +84,7 @@ class MotorwayRenderer {
     ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
     ctx.lineWidth = 3;
     ctx.setLineDash([46, 34]);
-    ctx.stroke(this.main);
+    ctx.stroke(all);
     ctx.setLineDash([]);
     ctx.fillStyle = "#6d7178"; // the crossroads at the end of a slip road
     for (const [a, b] of this.ends) {

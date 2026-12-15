@@ -61,7 +61,13 @@ class Car {
     this.sensor.raySpread = info.sensor.raySpread;
   }
 
-  update(roadBorders, traffic, signs = [], people = []) {
+  update(allBorders, traffic, signs = [], people = []) {
+    // the road sides it can feel or see from here (it moves a few px at most before it looks)
+    const reach = Math.max(this.sensor ? this.sensor.rayLength : 0, SIGHT) + 20;
+    const { x, y } = this;
+    const roadBorders = allBorders.filter(
+      ([p, q]) => (p.x < x + reach || q.x < x + reach) && (p.x > x - reach || q.x > x - reach) && (p.y < y + reach || q.y < y + reach) && (p.y > y - reach || q.y > y - reach)
+    );
     if (!this.damaged) {
       this.#move();
       this.fittness += this.speed;
@@ -113,6 +119,8 @@ class Car {
       }
     }
     for (let i = 0; i < traffic.length; i++) {
+      // (nobody is longer than that)
+      if (Math.abs(traffic[i].x - this.x) > 150 || Math.abs(traffic[i].y - this.y) > 150) continue;
       if (traffic[i].polygon && polysIntersect(this.polygon, traffic[i].polygon)) {
         this.hitCar = true;
         return true;

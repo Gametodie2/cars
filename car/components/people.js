@@ -161,12 +161,15 @@ class Footpath {
 
 // the footpaths, and where the zebra crossings join them
 class Footpaths {
+  static NONE = [];
+
   // is this next to the motorway? Worked out once per square of 20 px
   isMotorway(p) {
-    const key = Math.round(p.x / 20) + "," + Math.round(p.y / 20);
+    const key = Math.round(p.x / 20) * 65536 + Math.round(p.y / 20);
     this.known ||= new Map();
-    if (!this.known.has(key)) this.known.set(key, this.motorway.some((m) => m.distanceToPoint(p) < 110));
-    return this.known.get(key);
+    let is = this.known.get(key);
+    if (is === undefined) this.known.set(key, (is = this.motorway.some((m) => m.distanceToPoint(p) < 110)));
+    return is;
   }
 
   // the posts around p: they are sorted into squares of 100 px
@@ -177,14 +180,14 @@ class Footpaths {
         const [x, y] = [Math.floor(post.x / 100), Math.floor(post.y / 100)];
         for (const i of [-1, 0, 1]) {
           for (const j of [-1, 0, 1]) {
-            const key = x + i + "," + (y + j);
+            const key = (x + i) * 65536 + (y + j);
             if (!this.squares.has(key)) this.squares.set(key, []);
             this.squares.get(key).push(post);
           }
         }
       }
     }
-    return this.squares.get(Math.floor(p.x / 100) + "," + Math.floor(p.y / 100)) || [];
+    return this.squares.get(Math.floor(p.x / 100) * 65536 + Math.floor(p.y / 100)) || Footpaths.NONE;
   }
 
   constructor(world) {
@@ -549,7 +552,8 @@ class Person {
     ctx.restore();
   }
 
-  draw(ctx) {
+  // `tiny`: seen from so far away that only the shoulders and the head show
+  draw(ctx, tiny = false) {
     // ease in and out of walking and turning: the brain only knows on and off
     this.stride += ((this.walking ? 1 : 0) - this.stride) * 0.12;
     this.facing = this.facing ?? this.heading;
@@ -580,6 +584,12 @@ class Person {
     blob(3, 4, 10 * this.size, 9 * this.size, "rgba(0,0,0,0.22)");
     ctx.rotate(this.facing);
     ctx.scale(this.size, this.size);
+    if (tiny) {
+      blob(0, 0, 5.6, 10, this.color);
+      blob(0, 0, 4.8, 4.6, this.hair);
+      ctx.restore();
+      return;
+    }
 
     for (const side of [-1, 1]) {
       const foot = leg * side * 8;

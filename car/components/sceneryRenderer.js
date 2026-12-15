@@ -10,23 +10,24 @@ class SceneryRenderer {
       }, 0);
       return area < 0 ? [...pts].reverse() : pts;
     };
+    // all the water, `more` px wider, in pieces with the box around each: only those in sight are drawn
     const water = (more) => {
-      const path = new Path2D();
+      const pieces = [];
       const piece = (pts) => {
         if (pts.length < 3) return;
-        clockwise(pts).forEach((p, i) => (i ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y)));
-        path.closePath();
+        const [xs, ys] = [pts.map((p) => p.x), pts.map((p) => p.y)];
+        pieces.push({ points: clockwise(pts), x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
       };
       for (const l of scenery.lakes) piece(Scenery.shore(l, more * (more < 0 ? 2 : 1)));
       const { left, right } = scenery.riverBanks(more);
       // in short pieces: a river that bends a lot can be on both sides of itself
       for (let i = 0; i < left.length - 1; i++) piece([left[i], left[i + 1], right[i + 1], right[i]]);
-      return path;
+      return pieces;
     };
     this.layers = [[40, "rgba(58, 104, 48, 0.45)"], [20, "#d8c797"], [8, "#b9b184"], [0, "#4fa7bd"], [-14, "#3f97b4"], [-30, "#3486a8"]].map(
-      ([more, color]) => ({ path: water(more), color })
+      ([more, color]) => ({ pieces: water(more), color })
     );
-    this.water = water(0);
+    this.water = water(0); // where the waves are
     this.waves = null;
     this.cloud = null;
     // flowers of one colour are drawn together
@@ -62,27 +63,67 @@ class SceneryRenderer {
     return tile;
   }
 
-  // straight after the grass, so the roads go over it
-  drawGround(ctx, view, near) {
-    const { scenery } = this;
-    for (const { path, color } of this.layers) {
-      ctx.fillStyle = color;
-      ctx.fill(path);
+  // these pieces of water, as far as they are in view, as one path on ctx; and the box around it, or null
+  #waterIn(ctx, view, pieces) {
+    const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const w of pieces) {
+      if (w.x1 < view.x0 || w.x0 > view.x1 || w.y1 < view.y0 || w.y0 > view.y1) continue;
+      if (box.x0 == Infinity) ctx.beginPath();
+      w.points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      box.x0 = Math.min(box.x0, w.x0);
+      box.y0 = Math.min(box.y0, w.y0);
+      box.x1 = Math.max(box.x1, w.x1);
+      box.y1 = Math.max(box.y1, w.y1);
     }
-    if (!this.waves) this.waves = ctx.createPattern(SceneryRenderer.#wavesTile(), "repeat");
+    if (box.x0 == Infinity) return null;
+    return { x0: Math.max(box.x0, view.x0), y0: Math.max(box.y0, view.y0), x1: Math.min(box.x1, view.x1), y1: Math.min(box.y1, view.y1) };
+  }
+
+  // ripples, `t` seconds on
+  #waves(ctx, view, t) {
     ctx.save();
-    ctx.clip(this.water);
-    ctx.fillStyle = this.waves;
-    const t = scenery.time;
-    // two layers of ripples that drift past each other
-    for (const [x, y, alpha] of [[t * 9, t * 5 + Math.sin(t) * 4, 0.9], [-t * 6 + 90, t * 8 + 130, 0.6]]) {
-      ctx.globalAlpha = alpha;
-      ctx.translate(x, y);
-      ctx.fillRect(view.x0 - x, view.y0 - y, view.x1 - view.x0, view.y1 - view.y0);
-      ctx.translate(-x, -y);
+    const box = this.#waterIn(ctx, view, this.water);
+    if (box) {
+      this.waves ||= ctx.createPattern(SceneryRenderer.#wavesTile(), "repeat");
+      ctx.clip();
+      ctx.fillStyle = this.waves;
+      // two layers that drift past each other
+      for (const [x, y, alpha] of [[t * 9, t * 5 + Math.sin(t) * 4, 0.9], [-t * 6 + 90, t * 8 + 130, 0.6]]) {
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.fillRect(box.x0 - x, box.y0 - y, box.x1 - box.x0, box.y1 - box.y0);
+        ctx.translate(-x, -y);
+      }
     }
     ctx.restore();
+  }
 
+  /* what never moves, straight after the grass: the water and the flowers (groundCache.js keeps the
+     picture). `calm`: the ripples stand still and are part of it, for slower computers */
+  drawWater(ctx, view, near, calm) {
+    for (const { pieces, color } of this.layers) {
+      if (!this.#waterIn(ctx, view, pieces)) continue;
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    if (calm) this.#waves(ctx, view, 0);
+    for (const [color, list] of this.flowers) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (const f of list) {
+        if (!near(f, 10)) continue;
+        ctx.moveTo(f.x + f.size, f.y);
+        ctx.arc(f.x, f.y, f.size, 0, 6.3);
+      }
+      ctx.fill();
+    }
+  }
+
+  // and what does move, every frame: the roads go over it
+  drawGround(ctx, view, near, waves) {
+    const { scenery } = this;
+    const t = scenery.time;
+    if (waves) this.#waves(ctx, view, t);
     ctx.strokeStyle = "#5d7a35";
     ctx.lineWidth = 2.5;
     ctx.lineCap = "round";
@@ -94,16 +135,6 @@ class SceneryRenderer {
       ctx.lineTo(r.x + sway, r.y - 13);
     }
     ctx.stroke();
-    for (const [color, list] of this.flowers) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      for (const f of list) {
-        if (!near(f, 10)) continue;
-        ctx.moveTo(f.x + f.size, f.y);
-        ctx.arc(f.x, f.y, f.size, 0, 6.3);
-      }
-      ctx.fill();
-    }
     for (const b of scenery.boats) if (near(b, 60)) this.#boat(ctx, b);
     for (const d of scenery.ducks) if (near(d, 60)) this.#duck(ctx, d);
   }

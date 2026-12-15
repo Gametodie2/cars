@@ -151,6 +151,12 @@ class TunnelRenderer {
     this.before = performance.now();
     for (const t of tunnels) {
       t.floor = t.strip(80);
+      // the box around the hill: it leans away from the middle of the screen, so outside this there
+      // is nothing to see of it, but for its shadow
+      const all = [...t.foot, ...t.floor];
+      const [xs, ys] = [all.map((p) => p.x), all.map((p) => p.y)];
+      Object.assign(t, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+      t.shades = [20, 40, 60, 80].map((up) => ({ up, points: t.slice(0.12 + up / 200) }));
       // from the ground up: rock, then grass that gets lighter
       t.layers = [0, 9, 18, 27, 36].map((up, i) => ({ up, points: t.foot, color: `rgb(${112 + i * 7}, ${104 + i * 7}, ${92 + i * 6})` }));
       for (let i = 0; i < 9; i++) {
@@ -181,9 +187,9 @@ class TunnelRenderer {
   }
 
   // under the cars: the dark inside, with lamps
-  drawInside(ctx, near, glow) {
+  drawInside(ctx, seen, glow) {
     for (const t of this.tunnels) {
-      if (!near(t.middle, 700)) continue;
+      if (!seen(t, 90)) continue;
       ctx.fillStyle = "rgba(10, 12, 22, 0.62)";
       ctx.beginPath();
       TunnelRenderer.#trace(ctx, t.floor);
@@ -197,27 +203,28 @@ class TunnelRenderer {
     }
   }
 
-  drawShadows(ctx, near, shadow) {
+  drawShadows(ctx, seen, shadow) {
     if (shadow.alpha < 0.02) return;
     for (const t of this.tunnels) {
-      if (!near(t.middle, 700)) continue;
+      if (!seen(t, 90)) continue;
       ctx.fillStyle = `rgba(16, 22, 48, ${shadow.alpha * (1 - 0.85 * t.lit)})`;
       ctx.beginPath();
       // swept along the ground, a step at a time
-      for (const up of [20, 40, 60, 80]) TunnelRenderer.#trace(ctx, t.slice(0.12 + up / 200).map((p) => ({ x: p.x + shadow.x * up, y: p.y + shadow.y * up })));
+      for (const { up, points } of t.shades) TunnelRenderer.#trace(ctx, points.map((p) => ({ x: p.x + shadow.x * up, y: p.y + shadow.y * up })));
       ctx.fill();
     }
   }
 
   // over the cars
-  drawHills(ctx, near, eye) {
+  drawHills(ctx, seen, eye, simple = false) { // simple: half the layers, for slower computers
     for (const t of this.tunnels) {
-      if (!near(t.middle, 800)) continue;
+      if (!seen(t, 30)) continue;
       ctx.save();
       const solid = lerp(1, 0.38, t.lit);
       // there are many layers on top of each other: all together they should be this solid
-      ctx.globalAlpha = t.lit < 0.01 ? 1 : 1 - (1 - solid) ** (1 / t.layers.length);
-      for (const { up, points, color } of t.layers) {
+      const layers = simple ? (t.few ||= t.layers.filter((_, i) => i % 2 == 0 || i == t.layers.length - 1)) : t.layers;
+      ctx.globalAlpha = t.lit < 0.01 ? 1 : 1 - (1 - solid) ** (1 / layers.length);
+      for (const { up, points, color } of layers) {
         ctx.fillStyle = color;
         ctx.beginPath();
         TunnelRenderer.#trace(ctx, points.map((p) => this.raised(p, eye, up)));
