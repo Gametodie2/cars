@@ -134,7 +134,8 @@ class Navigator {
   static BEHIND = 3; // road pieces kept behind the car
 
   // with a delivery (trucks.js) it goes to depots, otherwise just anywhere
-  constructor(map, roadWidth = 100, first = null, delivery = null) {
+  // `along`: where on the first piece to start (px from its start), instead of a bit before halfway
+  constructor(map, roadWidth = 100, first = null, delivery = null, along = null) {
     this.delivery = delivery;
     this.lane = 0; // on a road with two lanes each way: 0 the left one, 1 the right one
     this.todo = []; // the rest of the way to the depot, after the route
@@ -147,7 +148,7 @@ class Navigator {
     if (!first && Math.random() < 0.5) [a, b] = [b, a];
     this.route = [a, b];
     this.at = 0; // the car is on the piece route[at] -> route[at + 1]
-    this.start = { ...map.lane(a, b, map.length(a, b) * 0.4), angle: this.#angle(a, b) };
+    this.start = { ...map.lane(a, b, along ?? map.length(a, b) * 0.4), angle: this.#angle(a, b) };
     // some road behind the car, so it never sees an open end there
     const back = map.next.get(a).filter((c) => c != b);
     back.sort((x, y) => dot(map.heading(x, a), map.heading(a, b)) < dot(map.heading(y, a), map.heading(a, b)) ? 1 : -1);
@@ -420,6 +421,14 @@ class Navigator {
     }
     this.todo = [];
     this.pass = this.shift = null;
+    if (this.delivery) this.delivery.replan();
+    this.#plan();
+  }
+
+  // somewhere else to go, now (an errand, an emergency): forget the road planned ahead
+  reroute() {
+    this.route.splice(this.at + 2);
+    this.todo = [];
     if (this.delivery) this.delivery.replan();
     this.#plan();
   }

@@ -9,6 +9,8 @@ class TownRenderer {
   static LAMPS = { red: "255, 50, 40", yellow: "255, 200, 40", green: "50, 255, 110" };
 
   constructor(world, daylight, scenery) {
+    this.season = Seasons.of(world);
+    this.tint = this.season.lawn;
     this.scenery = new SceneryRenderer(scenery);
     this.daylight = daylight;
     const boxed = TownRenderer.#boxed;
@@ -21,6 +23,7 @@ class TownRenderer {
     this.trucks = new TruckRenderer(world.depots || [], TownRenderer.#raised);
     this.lanes = TownRenderer.#without(ordinary, world, world.oneWay, world.wides).map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
     this.downtown = new Downtown(world);
+    this.homes = new HomeRenderer(world);
     this.islands = world.roundabouts || [];
     // what the graphics settings switch off on slower computers (settings.js)
     this.quality = { shadows: true, detail: 2, windows: true, sky: true };
@@ -39,6 +42,9 @@ class TownRenderer {
     this.grass = null;
     this.beam = null;
   }
+
+  // the colours of the season (seasons.js can change them)
+  static TINT = { lawn: "#78b45a", stripe: "#7fbb61", hedge: "#2f5f2a", hedgeTop: "#4f8a3f" };
 
   // a number between 0 and 1 that is always the same for the same place
   static hash(x, y) {
@@ -93,7 +99,9 @@ class TownRenderer {
   #leafTree(t, kind) {
     const { hash } = TownRenderer;
     const tone = hash(t.center.x, t.center.y);
-    const base = kind == "blossom" ? [214, 132, 158] : [62 + tone * 60, 112 + tone * 22, 44];
+    const { season } = this;
+    const bare = season.bare && kind != "blossom";
+    const base = kind == "blossom" ? [214, 132, 158] : season.leaf(tone);
     const levels = [{ path: new Path2D(), color: "#5b4130", k: 0 }];
     levels[0].path.arc(0, 0, 13, 0, 7);
     for (let i = 0; i < 4; i++) {
@@ -111,13 +119,18 @@ class TownRenderer {
       path.moveTo(r * 0.7, 0);
       path.arc(0, 0, r * 0.7, 0, 7);
       const light = 0.68 + i * 0.16;
-      levels.push({ path, color: `rgb(${base.map((v) => Math.min(255, v * light))})`, k: 0.36 + i * 0.11 });
+      // in winter: thin twigs, and snow on top
+      const color = bare ? (i == 3 ? "rgba(244, 247, 250, 0.85)" : `rgba(${base.map((v) => Math.round(v * light))}, ${0.32 + i * 0.08})`) : `rgb(${base.map((v) => Math.min(255, v * light))})`;
+      levels.push({ path, color, k: 0.36 + i * 0.11 });
     }
     return TownRenderer.#boxed({ center: t.center, size: t.size, height: t.height * 0.85, levels, round: true }, t.base.points);
   }
 
   #tree(t) {
-    const kind = TownRenderer.treeKind(t);
+    let kind = TownRenderer.treeKind(t);
+    // blossom only in its season, and more of it in spring
+    if (kind == "blossom" && TownRenderer.hash(t.center.x * 3, t.center.y) > this.season.blossom * 4) kind = "leaf";
+    if (kind == "leaf" && this.season.blossom > 0.2 && TownRenderer.hash(t.center.x, t.center.y * 3) < this.season.blossom) kind = "blossom";
     if (kind != "pine") return this.#leafTree(t, kind);
     const tone = TownRenderer.hash(t.center.x, t.center.y);
     const levels = [];
@@ -131,7 +144,8 @@ class TownRenderer {
         const r = (size / 2) * lerp(0.5, 1, wobble);
         path.lineTo(Math.cos(a) * r, Math.sin(a) * r);
       }
-      const color = `rgb(${lerp(24, 92, k) + tone * 34}, ${lerp(66, 176, k) + tone * 10}, ${lerp(52, 72, k) - tone * 18})`;
+      let color = `rgb(${lerp(24, 92, k) + tone * 34}, ${lerp(66, 176, k) + tone * 10}, ${lerp(52, 72, k) - tone * 18})`;
+      if (this.season.snow && k > 0.45) color = `rgb(${[232, 238, 244].map((v) => Math.round(v * (0.86 + k * 0.14)))})`; // snow on the branches
       levels.push({ path, color, k });
     }
     return TownRenderer.#boxed({ center: t.center, size: t.size, height: t.height, levels }, t.base.points);
@@ -215,11 +229,13 @@ class TownRenderer {
     this.#drawGround(ctx);
     this.scenery.drawGround(ctx, view, near);
     this.downtown.drawGround(ctx, near);
+    this.homes.drawGardens(ctx, seen, this.tint || TownRenderer.TINT);
     this.scenery.drawBridges(ctx, near);
     this.trucks.drawYards(ctx, near);
     if (railway) this.rails.drawTracks(ctx, railway, seen);
     this.#drawRoads(ctx, seen);
     this.#drawIslands(ctx, near);
+    this.homes.drawDrives(ctx, seen, this.quality.shadows ? this.daylight.shadow : null);
     this.motorway.draw(ctx);
     if (this.heat) this.#drawHeat(ctx, near);
     if (railway) this.rails.drawCrossings(ctx, railway, near);
@@ -309,17 +325,18 @@ class TownRenderer {
   }
 
   // a square of grass that fits next to itself
-  static #grassTile() {
+  static #grassTile(season) {
+    const { grass, flowers } = season;
     const S = 512;
     const tile = document.createElement("canvas");
     tile.width = tile.height = S;
     const g = tile.getContext("2d");
     const r = (i, k) => TownRenderer.hash(i * 1.37, k * 7.91);
-    g.fillStyle = "#6fa354";
+    g.fillStyle = grass.base;
     g.fillRect(0, 0, S, S);
     for (let i = 0; i < 26; i++) {
       const rad = 50 + r(i, 3) * 90;
-      const c = i % 2 ? "122, 178, 92" : "86, 140, 70";
+      const c = i % 2 ? grass.light : grass.dark;
       for (const ox of [-S, 0, S]) {
         for (const oy of [-S, 0, S]) {
           const x = r(i, 1) * S + ox;
@@ -333,7 +350,7 @@ class TownRenderer {
       }
     }
     for (let i = 0; i < 2400; i++) {
-      g.fillStyle = i % 2 ? "rgba(40, 84, 34, 0.26)" : "rgba(190, 220, 130, 0.22)";
+      g.fillStyle = grass.blade[i % 2];
       g.save();
       g.translate(r(i, 5) * S, r(i, 6) * S);
       g.rotate((r(i, 8) - 0.5) * 0.9);
@@ -341,8 +358,8 @@ class TownRenderer {
       g.restore();
     }
     // a few small flowers
-    for (let i = 0; i < 40; i++) {
-      g.fillStyle = ["rgba(255, 255, 255, 0.7)", "rgba(255, 226, 90, 0.75)", "rgba(220, 150, 230, 0.6)"][i % 3];
+    for (let i = 0; i < flowers.count; i++) {
+      g.fillStyle = flowers.colors[i % 3];
       g.beginPath();
       g.arc(r(i, 11) * S, r(i, 12) * S, 1.6, 0, Math.PI * 2);
       g.fill();
@@ -418,7 +435,7 @@ class TownRenderer {
   }
 
   #drawGround(ctx) {
-    if (!this.grass) this.grass = ctx.createPattern(TownRenderer.#grassTile(), "repeat");
+    if (!this.grass) this.grass = ctx.createPattern(TownRenderer.#grassTile(this.season), "repeat");
     const { x0, y0, x1, y1 } = this.view;
     ctx.fillStyle = this.grass;
     ctx.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
@@ -842,8 +859,9 @@ class TownRenderer {
     if (b.tower) return Downtown.drawRoof(ctx, b);
     for (const { quad, n } of b.shape.roof) {
       const k = lit(n, 0.74, 1.1);
-      ctx.fillStyle = rgb(b.roof, k);
-      ctx.strokeStyle = rgb(b.roof, k * 0.84);
+      const roof = this.season.snow ? [228, 234, 240] : b.roof; // snow on it
+      ctx.fillStyle = rgb(roof, k);
+      ctx.strokeStyle = this.season.snow ? rgb(b.roof, k * 0.84) : rgb(roof, k * 0.84);
       ctx.lineWidth = 5;
       ctx.beginPath();
       TownRenderer.#trace(ctx, quad);
@@ -923,7 +941,7 @@ class TownRenderer {
       g.setTransform(s, 0, 0, s, (ctx.canvas.width / dpr / SMALL) / 2 - eye.x * s, (ctx.canvas.height / dpr / SMALL) / 2 - eye.y * s);
       g.globalCompositeOperation = "lighter";
       g.globalAlpha = dark;
-      for (const l of visible.lamps) this.#spot(g, l.tip, "255, 205, 130", 170);
+      for (const l of visible.lamps) this.#spot(g, l.tip, "255, 205, 130", 215);
       for (const c of visible.cars) {
         if (c.damaged || this.tunnels.tunnels.some((t) => t.lit < 0.5 && t.holds(c))) continue;
         g.save();

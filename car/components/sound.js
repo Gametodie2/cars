@@ -5,7 +5,7 @@
    - the cars near the camera: tyres on the road. Each one has its own voice: louder as it comes
      closer, left or right as it is on screen, and a little higher coming at you than going away
      (Doppler), so a car goes "whoosh" past
-   - the car you follow or drive: its engine, through the gears, louder when it speeds up
+   - the car you follow or drive: its engine, a purr through the gears, louder when it speeds up
    - horns, sirens (two tones for the ambulance and the fire engine, a wail for the police), crashes
    - by day birds, at night crickets, rain when it rains
    Everything goes through a small room (a reverb) and a gentle compressor.
@@ -157,12 +157,13 @@ class CitySound {
 
     // the cars near you: tyres on the road
     this.voices = Array.from({ length: CitySound.VOICES }, () => {
+      // a broad roar (no narrow band: that whistles like wind), the top opening with the speed
       const src = this.#noise();
-      const band = this.#filter("bandpass", 500, 0.9);
-      const air = this.#filter("highshelf", 2500, 0.7, -6);
+      const band = this.#filter("lowpass", 700, 0.5);
+      const low = this.#filter("highpass", 160, 0.5);
       const gain = this.#gain(0);
       const pan = ctx.createStereoPanner();
-      src.connect(band).connect(air).connect(gain).connect(pan).connect(this.dry);
+      src.connect(band).connect(low).connect(gain).connect(pan).connect(this.dry);
       return { src, band, gain, pan, car: null, freeAt: 0 };
     });
 
@@ -174,39 +175,31 @@ class CitySound {
     this.last = { x: 0, y: 0 };
   }
 
-  /* an engine: a few waves at the firing rate and its overtones, rounded off, through two
-     resonances (the "body" of the car) and a filter that opens when you give gas; and the
-     intake, a breath of noise that also comes with the gas */
+  /* an engine: not tones (those buzz like a toy) but noise that pulses at the firing rate, the way
+     an exhaust does: a muffled purr that speeds up with the revs. Through the "body" of the car
+     and a filter that opens a little when you give gas, with a soft hum under it for the pitch */
   #makeEngine() {
     const { ctx } = this;
     const out = this.#gain(0);
-    const shape = ctx.createWaveShaper();
-    shape.curve = CitySound.#curve(2.2);
-    shape.oversample = "2x";
-    const mix = this.#gain(0.35);
-    const oscs = [
-      { type: "sawtooth", mul: 1, gain: 0.6 },
-      { type: "sawtooth", mul: 2.01, gain: 0.35 },
-      { type: "square", mul: 0.5, gain: 0.25 }, // the lope of a four-cylinder
-      { type: "triangle", mul: 3, gain: 0.15 },
-    ].map(({ type, mul, gain }) => {
-      const o = ctx.createOscillator();
-      o.type = type;
-      const g = this.#gain(gain);
-      o.connect(g).connect(mix);
-      o.start();
-      return { o, mul };
-    });
-    const body1 = this.#filter("peaking", 220, 1.4, 7);
-    const body2 = this.#filter("peaking", 750, 1.8, 5);
-    const tone = this.#filter("lowpass", 900, 0.8);
-    const cut = this.#filter("highpass", 110, 0.7);
-    mix.connect(shape).connect(body1).connect(body2).connect(tone).connect(cut).connect(out);
-    const breath = this.#gain(0);
-    const intake = this.#filter("bandpass", 600, 1.2);
-    this.#noise().connect(intake).connect(breath).connect(out);
+    // the pulses: a gain that an oscillator at the firing rate opens and closes
+    const pulse = this.#gain(0.55);
+    const lfo = ctx.createOscillator();
+    lfo.type = "triangle";
+    const depth = this.#gain(0.45);
+    lfo.connect(depth).connect(pulse.gain);
+    lfo.start();
+    const body = this.#filter("bandpass", 320, 1.1);
+    const tone = this.#filter("lowpass", 700, 0.6);
+    const cut = this.#filter("highpass", 120, 0.7);
+    this.#noise(0.9).connect(body).connect(pulse).connect(tone).connect(cut).connect(out);
+    // the hum: a soft wave at twice the firing rate, well filtered
+    const hum = ctx.createOscillator();
+    hum.type = "triangle";
+    const humGain = this.#gain(0.08);
+    hum.connect(this.#filter("lowpass", 500, 0.5)).connect(humGain).connect(out);
+    hum.start();
     out.connect(this.dry);
-    return { out, oscs, tone, intake, breath, rpm: 850, gear: 1, gas: 0, last: null, lastSpeed: 0, shiftUntil: 0 };
+    return { out, oscs: [{ o: lfo, mul: 1 }, { o: hum, mul: 2 }], tone, body, rpm: 850, gear: 1, gas: 0, last: null, lastSpeed: 0, shiftUntil: 0 };
   }
 
   #at(param, value, smooth = 0.12) {
@@ -436,7 +429,7 @@ class CitySound {
     around.sort((a, b) => a.d - b.d);
 
     // the town far away
-    const farLoud = still ? 0 : Math.min(1, busy / 14) * 0.16 + 0.03;
+    const farLoud = still ? 0 : Math.min(1, busy / 14) * 0.3 + 0.05;
     this.#at(this.far.gain, farLoud, 0.6);
     if ((this.nextSwell -= dt) < 0 && !still) {
       // a car going by somewhere: a slow swell and back
@@ -480,10 +473,10 @@ class CitySound {
       const away = jump ? 0 : (heading.x * c.speed - ev.x) * to.x + (heading.y * c.speed - ev.y) * to.y;
       const shift = Math.max(0.7, Math.min(1.4, 12 / (12 + away)));
       const heavy = c.truck || c.bus;
-      const loud = Math.min(1, (speed / 3.2) ** 1.4) * hear(d) * (heavy ? 0.55 : 0.4);
+      const loud = Math.min(1, (speed / 3.2) ** 1.4) * hear(d) * (heavy ? 1.3 : 1);
       this.#at(v.gain.gain, loud, 0.06);
-      this.#at(v.band.frequency, (heavy ? 260 : 380 + speed * 95) * shift, 0.06);
-      v.src.playbackRate.setTargetAtTime(shift * (heavy ? 0.7 : 1), now, 0.06);
+      // the Doppler shift only in how bright it is, gently: shifting the noise itself warbles
+      this.#at(v.band.frequency, (heavy ? 450 : 600 + speed * 120) * (1 + (shift - 1) * 0.6), 0.15);
       this.#at(v.pan.pan, panOf(c.x), 0.06);
     }
 
@@ -575,11 +568,10 @@ class CitySound {
     e.rpm += (rpm - e.rpm) * Math.min(1, dt * 7);
     // a four-cylinder fires twice a turn; a six-cylinder diesel three times
     const fire = (e.rpm / 60) * (heavy ? 3 : 2);
-    for (const { o, mul } of e.oscs) this.#at(o.frequency, fire * mul, 0.03);
-    this.#at(e.tone.frequency, (heavy ? 500 : 700) + e.gas * 1600 + e.rpm * 0.15, 0.05);
-    this.#at(e.intake.frequency, Math.min(3000, fire * 4), 0.05);
-    this.#at(e.breath.gain, 0.05 + e.gas * 0.25, 0.08);
+    for (const { o, mul } of e.oscs) this.#at(o.frequency, fire * mul, 0.05);
+    this.#at(e.body.frequency, (heavy ? 200 : 260) + e.rpm * 0.07, 0.08);
+    this.#at(e.tone.frequency, (heavy ? 450 : 550) + e.gas * 700 + e.rpm * 0.08, 0.08);
     const near = Math.max(0.15, Math.min(1, 1.4 - zoom * 0.3));
-    this.#at(e.out.gain, (0.05 + e.gas * 0.09 + (e.rpm / top) * 0.04) * near * (heavy ? 1.3 : 1), 0.08);
+    this.#at(e.out.gain, (0.35 + e.gas * 0.3 + (e.rpm / top) * 0.15) * near * (heavy ? 1.3 : 1), 0.1);
   }
 }

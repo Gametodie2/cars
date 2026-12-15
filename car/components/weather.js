@@ -27,8 +27,10 @@ class Weather {
   }
 
   get label() {
-    const word = Weather.LABELS[this.mode];
-    return this.mode == "changing" ? `${word} (${Weather.LABELS[this.now].toLowerCase()})` : word;
+    // in winter what falls is snow
+    const name = (k) => (k == "rain" && this.snow ? "Snow" : Weather.LABELS[k]);
+    const word = name(this.mode);
+    return this.mode == "changing" ? `${word} (${name(this.now).toLowerCase()})` : word;
   }
 
   update(seconds) {
@@ -53,13 +55,35 @@ class Weather {
     WEATHER.slower = mix("slower");
   }
 
+  // snow: soft flakes, slowly, swaying, some bigger (nearer) than others
+  #snow(ctx, w, h, seconds, many, amount) {
+    ctx.fillStyle = `rgba(200, 210, 225, ${0.16 * amount})`;
+    ctx.fillRect(0, 0, w, h);
+    const want = Math.round(many * 0.7 * amount);
+    while (this.drops.length < want) this.drops.push({ x: Math.random() * w, y: Math.random() * h, v: 0.4 + Math.random() * 0.9, p: Math.random() * 6 });
+    this.drops.length = Math.min(this.drops.length, want);
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.85 * amount})`;
+    ctx.beginPath();
+    for (const d of this.drops) {
+      d.p += seconds * 1.6;
+      d.y += 60 * seconds * d.v;
+      d.x += (Math.sin(d.p) * 18 + 10) * seconds;
+      if (d.y > h + 5 || d.x > w + 5) Object.assign(d, { x: Math.random() * w - 20, y: -5 });
+      const r = 0.8 + d.v * 1.6;
+      ctx.moveTo(d.x + r, d.y);
+      ctx.arc(d.x, d.y, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
   /* over everything, in css pixels; `many`: how many raindrops at most (graphics settings) */
   draw(ctx, w, h, dpr, seconds, zoom, many = 400) {
     const { rain, fog } = this.amount;
     if (rain < 0.02 && fog < 0.02 && !this.lightning) return;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (rain > 0.02) {
+    if (rain > 0.02 && this.snow) this.#snow(ctx, w, h, seconds, many, rain);
+    else if (rain > 0.02) {
       // a grey, wet light
       ctx.fillStyle = `rgba(40, 52, 72, ${0.22 * rain})`;
       ctx.fillRect(0, 0, w, h);

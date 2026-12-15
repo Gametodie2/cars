@@ -139,6 +139,7 @@ class CityGen {
     this.#trees();
     this.#crossings();
     const w = this.world;
+    w.season = ["spring", "summer", "summer", "autumn", "winter"][this.int(0, 4)];
     w.seed = this.seed;
     w.look = { ...this.look, ring: !this.arc };
     w.zoom = 2;
@@ -829,6 +830,8 @@ class CityGen {
     const inPlace = (p, poly, more) => poly.containsPoint(p) || poly.distanceToPoint(p) < more;
     const houses = new SegmentIndex(300);
     w.buildings = [];
+    // (the gardens need these while the houses go up)
+    Object.assign(this, { houses, parkPoly, plazaPoly, yards, gardens: new SegmentIndex(300) });
     const free = (base, c) => {
       const pts = c.points;
       const around = [...pts, average(pts[0], pts[2]), ...pts.map((q, i) => average(q, pts[(i + 1) % 4]))];
@@ -837,6 +840,7 @@ class CityGen {
       if (around.some((q) => inPlace(q, parkPoly, 20) || inPlace(q, plazaPoly, 20) || nearRails(q, 130))) return false;
       if (this.rings.some((r) => around.some((q) => distance(q, r) < r.r + 150))) return false;
       const mid = average(pts[0], pts[2]);
+      if (this.gardens.near(mid, 260).some(({ g }) => g.intersectsPoly(base) || g.containsPoint(mid))) return false;
       return houses.near(mid, 260).every(({ b }) => !b.base.intersectsPoly(base) && distance(average(b.base.points[0], b.base.points[2]), mid) > 120);
     };
     const put = (b) => {
@@ -873,7 +877,11 @@ class CityGen {
         const away = distance(mid, hub) / far;
         const empty = !dense && (fields(mid) > 0.8 + (1 - away) * 0.25 || rand() > 1.25 - away * 0.45);
         const ok = !empty && free(base, base);
-        if (ok) put(Object.assign(new Building(base, tower ? 170 + rand() * 110 : 200), { tower }));
+        if (ok) {
+          const b = Object.assign(new Building(base, tower ? 170 + rand() * 110 : 200), { tower });
+          put(b);
+          if (!tower && !dense) this.#garden(b, { corner, len, v, deep, h, n });
+        }
         u += ok ? len + 26 + rand() * 30 : empty ? len + 40 : 20;
       }
     };
@@ -914,6 +922,44 @@ class CityGen {
     this.parkPoly = parkPoly;
     this.plazaPoly = plazaPoly;
     this.yards = yards;
+  }
+
+  /* ---- 8b. a garden behind a house, and in front a drive with often a car on it ----
+     `corner(a, b)`: a point a along the street and b away from its middle; the house stands
+     from b = v to v + deep */
+  #garden(b, { corner, len, v, deep, h, n }) {
+    const rand = this.rand;
+    const ok = (pts) =>
+      pts.every((q) => this.#roadRoom(q) > 70) &&
+      pts.every((q) => !this.yards.some((y) => y.containsPoint(q)) && !this.parkPoly.containsPoint(q) && !this.plazaPoly.containsPoint(q) && !this.nearRails(q, 110)) &&
+      !this.rings.some((r) => pts.some((q) => distance(q, r) < r.r + 120));
+    // behind: as deep as there is room for, a bit wider than the house
+    for (const back of [90 + rand() * 60, 60]) {
+      const pts = [corner(-8, v + deep), corner(len + 8, v + deep), corner(len + 8, v + deep + back), corner(-8, v + deep + back)];
+      const mid = average(pts[0], pts[2]);
+      if (!ok(pts) || this.houses.near(mid, 300).some(({ b: o }) => o != b && pts.some((q) => o.base.containsPoint(q)))) continue;
+      const r = rand();
+      const poly = new Polygon(pts);
+      this.gardens.add({ g: poly }, pts[0], pts[2]);
+      b.garden = {
+        points: pts,
+        // something in it, now and then: a shed, a pool, a trampoline, a vegetable patch
+        thing: r < 0.22 ? "shed" : r < 0.3 ? "pool" : r < 0.42 ? "trampoline" : r < 0.55 ? "patch" : null,
+        at: corner(len * (0.2 + rand() * 0.6), v + deep + back * (0.45 + rand() * 0.2)),
+        h,
+      };
+      break;
+    }
+    // in front: the drive, from the pavement to the front door
+    const front = v - 82;
+    if (front < 26) return;
+    const a0 = rand() < 0.5 ? len * 0.08 : len * 0.92 - 62;
+    b.drive = {
+      points: [corner(a0, 80), corner(a0 + 62, 80), corner(a0 + 62, v), corner(a0, v)],
+      // where a car stands on it: along the street
+      spot: { ...corner(a0 + 31, 80 + front / 2), angle: Math.atan2(-h.x, -h.y) + (rand() < 0.5 ? Math.PI : 0) },
+      fits: front >= 32,
+    };
   }
 
   /* ---- 9. trees ---- */

@@ -212,14 +212,16 @@ class Town {
 
   /* `emergency`: ambulance, police or fire: with the siren on it may go through red, and the
      others make way for it */
-  add(color, info, truck = false, line = null, emergency = null) {
+  /* `at`: { first: [a, b], along, errand }: start right there (somebody leaving home...), or not
+     at all when that is not free */
+  add(color, info, truck = false, line = null, emergency = null, at = null) {
     if (emergency) color = Town.EMERGENCY[emergency].color;
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < (at ? 1 : 80); i++) {
       const others = this.cars.map((c) => c.nav.delivery).filter(Boolean);
-      const job = line ? new BusRide(line) : truck ? new Delivery(this.depots, others) : null;
-      const nav = new Navigator(this.map, this.world.roadWidth, null, job);
+      const job = at && at.errand ? at.errand : line ? new BusRide(line) : truck ? new Delivery(this.depots, others) : emergency ? new Errand() : null;
+      const nav = new Navigator(this.map, this.world.roadWidth, at ? at.first : null, job, at ? at.along : null);
       const { start } = nav;
-      if (this.cars.some((c) => distance(c, start) < 320)) continue;
+      if (this.cars.some((c) => distance(c, start) < (at ? 110 : 320))) continue;
       const car = new Car(start.x, start.y, 30, 50, "AI", start.angle, 3, line ? line.color : color);
       car.load({ ...info, brain: JSON.parse(JSON.stringify(info.brain)) });
       if (!truck && !line) {
@@ -380,6 +382,8 @@ class Town {
       if (car.nav.delivery) {
         car.bay = car.nav.bayAway(car);
         car.nav.delivery.update(car, car.bay);
+        // somewhere to stop (errands, life.js): that is like a waiting line to the network
+        if (car.nav.delivery instanceof Errand && car.bay != null && car.bay < 300) car.wait = Math.min(car.wait ?? Infinity, Math.max(0, car.bay - 6));
       }
       // making way: stop, and a car with its siren on goes past (it and those cars don't bump)
       if (car.yields) car.wait = Math.min(car.wait ?? Infinity, 30);

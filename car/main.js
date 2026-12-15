@@ -94,6 +94,7 @@ const brainPanel = OLD ? null : new BrainPanel(document.getElementById("brain"),
 const profile = OLD ? null : new ProfileCard(document.getElementById("profile"));
 const bigMap = OLD ? null : new BigMap(world, miniMap);
 const weather = new Weather(settings.weather);
+if (renderer) weather.snow = renderer.season.snow; // in winter it snows
 const sound = new CitySound(settings.sound);
 const freemode = new Freemode(world, town, roadMap);
 
@@ -586,7 +587,7 @@ function drawFrame(time, seconds) {
   if (!OLD) {
     const css = { w: carCanvas.width / viewport.dpr, h: carCanvas.height / viewport.dpr };
     weather.draw(carCtx, css.w, css.h, viewport.dpr, seconds, viewport.zoom, settings.preset.rain);
-    sound.update(seconds, { eye: viewPoint, zoom: viewport.zoom, width: css.w * viewport.zoom, cars: allCars(), rain: weather.amount.rain, day: 1 - daylight.dark, follow: (freemode.free && !freemode.driving) || bestCar instanceof Person ? null : bestCar, paused: clock.paused });
+    sound.update(seconds, { eye: viewPoint, zoom: viewport.zoom, width: css.w * viewport.zoom, cars: allCars(), rain: weather.snow ? weather.amount.rain * 0.15 : weather.amount.rain, day: 1 - daylight.dark, follow: (freemode.free && !freemode.driving) || bestCar instanceof Person ? null : bestCar, paused: clock.paused });
     if (profile) profile.update(bestCar, time);
     showNumbers(time);
   }
