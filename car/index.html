@@ -21,6 +21,7 @@
       <!-- on a phone these fold away under More -->
       <div id="more">
       <button id="freeButton" title="Free camera: drag to look around, wheel or pinch to zoom (key F)" aria-pressed="false">Free camera</button>
+      <button id="farmButton" title="Look around the farms, the fields and the wind farm (key L)">Countryside</button>
       <button id="dayNight" title="Day or night (key N)">Day / night</button>
       <button id="weatherButton" title="Weather: changing, clear, rain or fog">Weather</button>
       <button id="openSettings" title="Graphics and town">Settings</button>
@@ -85,6 +86,15 @@
         <dt>Sirens on</dt><dd id="numSirens">-</dd>
         <dt>Roads closed</dt><dd id="numClosed">-</dd>
       </dl>
+      <h3>Power</h3>
+      <dl>
+        <dt>Wind</dt><dd id="numWind">-</dd>
+        <dt>Sun</dt><dd id="numSun">-</dd>
+        <dt>The town uses</dt><dd id="numUse">-</dd>
+        <dt>Green power</dt><dd id="numGreen">-</dd>
+        <dt>Batteries</dt><dd id="numStore">-</dd>
+        <dt>Rainwater tanks</dt><dd id="numWater">-</dd>
+      </dl>
     </section>
     <div id="toast" role="status" aria-live="polite"></div>
     <dialog id="settings" aria-labelledby="settingsTitle">
@@ -122,7 +132,7 @@
         </div>
         <small>Every visit makes a new town. The same seed always makes the same one. <a href="?classic">The hand-made town</a></small>
       </fieldset>
-      <p class="keys"><b>Keys</b> C drive · W A S D or arrows steer · R new car · G my car · F free camera · N day/night · V sound · M map · B brain · I card · Space pause · 1 2 4 speed · H traffic flow · X roadworks · E emergency · T numbers</p>
+      <p class="keys"><b>Keys</b> C drive · W A S D or arrows steer · R new car · G my car · L countryside · F free camera · N day/night · V sound · M map · B brain · I card · Space pause · 1 2 4 speed · H traffic flow · X roadworks · E emergency · T numbers</p>
     </dialog>
     <div id="stats" hidden></div>
     <section id="brain" aria-label="The car's neural network">
@@ -200,6 +210,8 @@
     <script src="./components/life.js"></script>
     <script src="./components/crashes.js"></script>
     <script src="./components/sites.js"></script>
+    <script src="./components/farms.js"></script>
+    <script src="./components/farmRenderer.js"></script>
     <script src="./components/traffic.js"></script>
 
     <script src="./components/daylight.js"></script>

@@ -1,11 +1,14 @@
 /* The big map: the whole town in a window, opened by clicking the minimap. Drag to move, scroll
    or pinch to zoom. The town drives on underneath. */
 class BigMap {
+  static LAND = { wheat: "#e3c766", maize: "#9dbb58", rape: "#e8d94a", sunflower: "#ecc94b", cabbage: "#a6c98f", potato: "#b4b06a", sprouts: "#a9c4a0", yard: "#cbb48c", solar: "#5d7fa8", glass: "#cfe6ec", pigs: "#b99a76" };
+  static NAMES = { yard: "Farm", solar: "Solar farm", glass: "Greenhouses" };
   constructor(world, miniMap) {
     this.tunnels = world.tunnels;
     this.miniMap = miniMap; // has the shapes of the roads and the water
     this.points = world.graph.points;
     this.depots = world.depots || [];
+    this.farms = world.farms || { plots: [], turbines: [] };
     this.dialog = document.getElementById("bigMap");
     this.canvas = this.dialog.querySelector("canvas");
     this.ctx = this.canvas.getContext("2d");
@@ -143,6 +146,12 @@ class BigMap {
     ctx.translate(-v.x, -v.y);
     ctx.lineCap = ctx.lineJoin = "round";
 
+    for (const p of this.farms.plots) {
+      ctx.fillStyle = BigMap.LAND[p.crop] || BigMap.LAND[p.kind] || "#98c878";
+      ctx.beginPath();
+      for (const q of p.rect(-p.w / 2, 0, p.w, p.d)) ctx.lineTo(q.x, q.y);
+      ctx.fill();
+    }
     ctx.fillStyle = "#86b86d";
     ctx.fill(this.trees);
     ctx.fillStyle = ctx.strokeStyle = "#6cb6d9";
@@ -175,6 +184,27 @@ class BigMap {
       ctx.lineCap = "round";
     }
 
+    ctx.font = `700 ${12 * px}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    const name = (text, p) => {
+      ctx.lineWidth = 3 * px;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.strokeText(text, p.x, p.y);
+      ctx.fillStyle = "#33421f";
+      ctx.fillText(text, p.x, p.y);
+    };
+    for (const t of this.farms.turbines) {
+      ctx.strokeStyle = "#4b5a66";
+      ctx.lineWidth = 2 * px;
+      const r = Math.max(60, 7 * px);
+      ctx.beginPath();
+      for (let k = 0; k < 3; k++) {
+        ctx.moveTo(t.x, t.y);
+        ctx.lineTo(t.x + Math.sin(k * 2.094) * r, t.y - Math.cos(k * 2.094) * r);
+      }
+      ctx.stroke();
+    }
+    for (const p of this.farms.plots) if (BigMap.NAMES[p.kind]) name(BigMap.NAMES[p.kind], p.middle);
     // where your car is going
     for (const d of this.depots) {
       ctx.fillStyle = "#f2c230";

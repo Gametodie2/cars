@@ -50,8 +50,13 @@ const networkCtx = networkCanvas.getContext("2d");
 /* A new town on every visit (cityGen.js), unless the link has a seed: ?seed=123 is always the
    same town. ?classic is the hand-made one. */
 const CLASSIC = OLD || params.has("classic");
-const SEED = params.has("seed") ? parseInt(params.get("seed"), 10) >>> 0 : Math.floor(Math.random() * 1e6);
-const world = CLASSIC ? classicWorld() : CityGen.generate(SEED);
+let SEED = params.has("seed") ? parseInt(params.get("seed"), 10) >>> 0 : Math.floor(Math.random() * 1e6);
+let world = CLASSIC ? classicWorld() : CityGen.generate(SEED);
+// a surprise: then one with a countryside and a railway, not every town has room for them
+for (let i = 0; i < 6 && !CLASSIC && !params.has("seed") && (world.messy || !world.countrys.length || !world.railway); i++) {
+  SEED = Math.floor(Math.random() * 1e6);
+  world = CityGen.generate(SEED);
+}
 viewport = new Viewport(carCanvas, world.zoom, world.offset);
 layout();
 const miniMap = new MiniMap(miniMapCanvas, world.graph, 200, DPR());
@@ -89,6 +94,8 @@ const daylight = new Daylight(params.has("time") ? +params.get("time") || 0 : 7.
 const scenery = OLD ? null : new Scenery(world);
 // plots where a new building goes up (sites.js)
 withSeed(SEED + 2, () => Site.plan(world, roadMap, scenery, OLD ? 0 : 2));
+// the farms, the greenhouses, the solar panels and the wind turbines (farms.js)
+withSeed(SEED + 3, () => Farms.plan(world, roadMap, scenery));
 const renderer = OLD ? null : new TownRenderer(world, daylight, scenery);
 if (renderer) renderer.bikeLanes = Cyclist.lanesOf(town.bikePaths);
 if (renderer) renderer.map = roadMap; // for the traffic flow and the roadworks
@@ -107,6 +114,7 @@ if (!OLD) {
   town.accidents = new Crashes(world, roadMap, town, replace);
   renderer.life.life = town.life;
   town.sites = new Sites(world.sites, town);
+  town.farms = new Farms(world, town, daylight, weather);
 }
 // what to do while you drive yourself, and your own car (game.js)
 const game = OLD ? null : new Game(world, town, roadMap, freemode, document.getElementById("game"), toast);
@@ -149,7 +157,7 @@ function crowd() {
   town.life.most = Math.round(most * (0.25 + 0.75 * bustle));
   return Math.round(most * (0.2 + 0.4 * bustle));
 }
-const passing = () => town.cars.filter((c) => !c.truck && !c.bus && !c.emergency && !c.resident && !c.towTruck && !c.siteTruck);
+const passing = () => town.cars.filter((c) => !c.truck && !c.bus && !c.emergency && !c.resident && !c.towTruck && !c.siteTruck && c.model != "farmTractor");
 function tideOfCars() {
   const want = crowd();
   const now = passing();
@@ -335,6 +343,7 @@ window.addEventListener("keydown", (e) => {
   if (key == "f") toggleFree();
   if (key == "v") toggleSound();
   if (key == "i" && profile) profile.show(profile.closed);
+  if (key == "l" && !farmButton.hidden) visitFarm();
   if (key == "g" && garage && freemode.driving) garage.open();
   if (key == "r" && freemode.driving) follow(freemode.reset(), true);
   if (key == "escape" && freemode.driving) toggleDrive();
@@ -489,6 +498,7 @@ function step() {
     town.life.update();
     town.accidents.update();
     town.sites.update();
+    town.farms.update();
     if (town.time % 60 == 0) tideOfCars();
     // the driver you follow got out of the car, or in
     for (const [from, to] of town.swaps) {
@@ -597,6 +607,20 @@ function toggleNumbers() {
 }
 numbersButton.addEventListener("click", toggleNumbers);
 let numbersAt = 0;
+
+// a look at the countryside: every click the next thing
+const farmButton = document.getElementById("farmButton");
+function visitFarm() {
+  const stop = town.farms && !freemode.driving && town.farms.tour();
+  if (!stop) return toast(freemode.driving ? "Stop driving first" : "This town has no countryside: try another town");
+  zoomTo = null;
+  freemode.look(stop.p, stop.zoom * (isNarrow() ? 1.5 : 1));
+  viewport.zoom = freemode.zoom;
+  showModes();
+  toast(stop.words);
+}
+farmButton.hidden = OLD || !world.farms || !(world.farms.plots.length || world.farms.turbines.length);
+farmButton.addEventListener("click", visitFarm);
 function showNumbers(time) {
   if (numbers.hidden || time - numbersAt < 500) return;
   numbersAt = time;
@@ -608,6 +632,14 @@ function showNumbers(time) {
   set("numWalk", s.walk == null ? "-" : s.walk < 60 ? `${Math.round(s.walk)} s` : `${(s.walk / 60).toFixed(1)} min`);
   set("numSirens", s.sirens);
   set("numClosed", roadMap.closed.size);
+  const e = world.energy;
+  if (!e) return;
+  set("numWind", `${e.fromWind.toFixed(1)} MW`);
+  set("numSun", `${e.fromSun.toFixed(1)} MW`);
+  set("numUse", `${e.use.toFixed(1)} MW`);
+  set("numGreen", `${Math.round(e.green * 100)}%`);
+  set("numStore", `${Math.round(e.store * 100)}%`);
+  set("numWater", `${Math.round(e.water * 100)}%`);
 }
 
 let last = null;

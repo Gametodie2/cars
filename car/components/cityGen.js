@@ -133,6 +133,7 @@ class CityGen {
     this.#motorway();
     this.#toGraph();
     this.#depots();
+    this.#country();
     this.#railway();
     this.#roads();
     this.#buildings();
@@ -141,6 +142,7 @@ class CityGen {
     const w = this.world;
     w.season = ["spring", "summer", "summer", "autumn", "winter"][this.int(0, 4)];
     w.seed = this.seed;
+    w.messy = !!this.messy; // a road runs across another one: main.js rather takes another town
     w.look = { ...this.look, ring: !this.arc };
     w.zoom = 2;
     w.offset = { x: -this.middle.x, y: -this.middle.y };
@@ -502,7 +504,7 @@ class CityGen {
       return byPlace.get(k);
     };
     this.point = point;
-    const kinds = { motorway: [], ramp: [], bridge: [], yard: [], wide: [] };
+    const kinds = { motorway: [], ramp: [], bridge: [], yard: [], wide: [], country: [] };
     const oneWay = [];
     this.kinds = kinds;
     this.oneWay = oneWay;
@@ -612,26 +614,35 @@ class CityGen {
       // straight on from the motorway first, then round in a smooth bend to the town
       const s = k ? arc.s0 + arc.len : arc.s0;
       const h = normalize(subtract(spot(s, 0), spot(s + (k ? -60 : 60), 0)));
-      const curve = (n) => {
+      const curve = (n, far = 0.55) => {
         const len = distance(e, n);
-        const c = add(e, scale(h, Math.min(900, len * 0.55)));
+        const c = add(e, scale(h, Math.min(1600 * far, len * far)));
         const steps = Math.max(6, Math.round(len / 110));
         return Array.from({ length: steps + 1 }, (_, t) => lerp2D(lerp2D(e, c, t / steps), lerp2D(c, n, t / steps), t / steps));
       };
-      const near = this.nodes
-        .filter((n) => n.edge && !taken.has(n) && this.arms.get(n).length < 4)
-        .map((n) => ({ n, cost: distance(n, e) - dot(subtract(n, e), h) * 0.6 })) // ahead is better
-        .sort((a, b) => a.cost - b.cost)
-        .map((o) => o.n);
-      const clear = (n) => {
-        const to = point(n);
-        const pts = curve(n);
-        return pts.slice(1).every((q, i) => graph.segments.every((g) => g.p1 == to || g.p2 == to || g.p1 == e || g.p2 == e || !getIntersection(pts[i], q, g.p1, g.p2)));
+      const all = this.#gates(170, false);
+      const free = all.filter((g) => ![...taken].some((n) => distance(n, g.p) < 300));
+      const near = (free.length ? free : all.length ? all : this.nodes.filter((n) => n.edge && this.arms.get(n).length > 2).map((n) => ({ p: point(n) })))
+        .map((g) => ({ ...g, cost: distance(g.p, e) - dot(subtract(g.p, e), h) * 0.6 })) // ahead is better
+        .sort((a, b) => a.cost - b.cost);
+      // (no road across another one, and not right along one either)
+      const clear = ({ p, split }, room, far) => {
+        const pts = curve(p, far);
+        return pts.slice(1).every((q, i) =>
+          graph.segments.every((g) => {
+            if (g == split || g.p1 == e || g.p2 == e) return true;
+            if (distance(g.p1, p) < 0.1 || distance(g.p2, p) < 0.1) return true;
+            return !getIntersection(pts[i], q, g.p1, g.p2) && (distance(q, p) < 260 || distance(q, e) < 500 || g.distanceToPoint(q) > room);
+          })
+        );
       };
-      // (never a motorway that just stops: if no way is clear, the nearest one anyway)
-      const n = near.find(clear) || near[0] || this.nodes.filter((n) => n.edge).sort((a, b) => distance(a, e) - distance(b, e))[0];
-      taken.add(n);
-      road(curve(n), "road");
+      let [g, far] = [null, 0.55];
+      for (const room of [170, 0]) for (const f of [0.55, 0.3, 0.85, 0.12]) if (!g && (g = near.find((g) => clear(g, room, f)))) far = f;
+      if (!g) [g, this.messy] = [near[0], true];
+      taken.add(g.p);
+      const line = curve(g.p, far);
+      this.#cut([g]);
+      road(line, "road");
     });
   }
 
@@ -707,38 +718,206 @@ class CityGen {
     }
   }
 
-  /* ---- 6. the railway: between the town and the motorway, along one side ---- */
+  /* ---- 5b. a country road: out of town, along the fields and back. The farms stand along it (farms.js) ---- */
+
+  /* where a new road can begin: free junctions at the edge of town, and places halfway along straight
+     streets there (`every`: one every so many px, instead of only in the middle) */
+  #gates(every = 0, out = true) {
+    const { graph } = this.world;
+    const at = new Map(); // point of the graph -> its pieces of road
+    for (const s of graph.segments) for (const p of [s.p1, s.p2]) at.set(p, [...(at.get(p) || []), s]);
+    const ends = this.nodes
+      .filter((n) => n.edge && !this.roundabouts.includes(n))
+      .map((n) => ({ n, p: this.point(n) }))
+      .filter(({ p }) => at.has(p) && at.get(p).length < 4 && at.get(p).every((s) => s.kind == "road"));
+    // or halfway along a straight street at the edge: a new junction there
+    for (const t of this.streets) {
+      if (t.kind != "road" || !t.nodes.every((n) => n.edge)) continue;
+      // in a bend: at one of its points
+      const [p0, p1] = [t.points[0], t.points.at(-1)];
+      for (const g of t.segments) {
+        const p = g.p2;
+        if (graph.segments.includes(g) && at.get(p).length == 2 && distance(p, p0) > 330 && distance(p, p1) > 330) ends.push({ p });
+      }
+      for (const g of t.segments) {
+        const len = g.length();
+        if (!graph.segments.includes(g) || g.kind != "road" || len <= 720) continue;
+        const n = every ? Math.floor((len - 640) / every) : 0;
+        for (let k = -n / 2; k <= n / 2; k++) ends.push({ split: g, p: lerp2D(g.p1, g.p2, 0.5 + (k * every) / len) });
+      }
+    }
+    if (!out) return ends;
+    // the ones where you can leave the town this way
+    return (out) =>
+      ends.filter(({ p, split }) => (split ? [split.directionVector(), scale(split.directionVector(), -1)] : at.get(p).map((s) => normalize(subtract(s.p1 == p ? s.p2 : s.p1, p)))).every((h) => dot(h, out) < 0.5));
+  }
+
+  // cuts the streets where the new road begins and ends
+  #cut(gates) {
+    const { graph } = this.world;
+    for (const g of gates) {
+      let { split } = g;
+      if (!split) continue;
+      // (cut before, for the other end? Then the half it is on)
+      if (!graph.segments.includes(split)) split = this.streets.flatMap((s) => s.segments).find((s) => s.distanceToPoint(g.p) < 1);
+      graph.segments.splice(graph.segments.indexOf(split), 1);
+      const m = this.point(g.p);
+      const parts = [[split.p1, m], [m, split.p2]].map(([x, y]) => Object.assign(new Segment(x, y), { kind: "road" }));
+      graph.segments.push(...parts);
+      const street = this.streets.find((s) => s.segments.includes(split));
+      street.segments.splice(street.segments.indexOf(split), 1, ...parts);
+    }
+  }
+
+  // the roads so far, to look up quickly what is close to a place
+  #near() {
+    const idx = new SegmentIndex(400);
+    for (const s of this.world.graph.segments) idx.add({ s }, s.p1, s.p2);
+    return (p, r) => idx.near(p, r).map((o) => o.s);
+  }
+
+  // not every place to begin: there are too many pairs to try otherwise
+  static #thin(gates, room) {
+    const out = [];
+    for (const g of gates) if (out.every((o) => distance(o.p ?? o.from, g.p ?? g.from) > room)) out.push(g);
+    return out;
+  }
+
+  #country() {
+    const { graph } = this.world;
+    const close = this.#near();
+    const { box } = this;
+    const yards = [...this.depots, ...(this.mall ? [this.mall] : [])].map((d) => new Polygon(d.yard));
+    const leaves = this.#gates();
+    const SIDES = [new Point(0, -1), new Point(1, 0), new Point(0, 1), new Point(-1, 0)];
+    const edge = (out) => (out.x ? (out.x > 0 ? box.x1 : -box.x0) : out.y > 0 ? box.y1 : -box.y0); // how far the town goes on this side
+    // where you can leave the town on this side
+    const gates = SIDES.map((out) => CityGen.#thin(leaves(out), 420));
+    const tries = [];
+    const level = (p, out, top) => add(p, scale(out, top - dot(p, out)));
+    SIDES.forEach((out, i) => {
+      const along = new Point(-out.y, out.x);
+      for (const far of [2100, 1750, 1400, 1050, 800]) {
+        const top = edge(out) + far;
+        for (const a of gates[i]) {
+          // out and back on the same side
+          for (const b of gates[i]) {
+            const wide = dot(subtract(b.p, a.p), along);
+            if (wide < 1300 || wide > 5200) continue;
+            const [c, d] = [level(a.p, out, top), level(b.p, out, top)];
+            for (const k of [0, 350]) {
+              const [c1, d1] = [add(c, scale(along, -k)), add(d, scale(along, k))];
+              tries.push({ a, b, line: [c1, add(average(c1, d1), scale(out, this.R(-130, 130))), d1], score: far + Math.min(wide, 3200) * 0.7 + this.rand() * 700 - k });
+            }
+          }
+          // or round a corner of town
+          const next = SIDES[(i + 1) % 4];
+          for (const b of gates[(i + 1) % 4]) {
+            const c = level(a.p, out, top);
+            const d = level(b.p, next, edge(next) + far);
+            const corner = level(c, next, edge(next) + far);
+            if (distance(c, corner) < 900 || distance(d, corner) < 900) continue;
+            tries.push({ a, b, line: [c, corner, d], score: far + 900 + this.rand() * 700 - (distance(c, corner) + distance(d, corner)) * 0.2 });
+          }
+        }
+      }
+    });
+    tries.sort((x, y) => y.score - x.score);
+    this.countryside = null;
+    for (const t of tries) {
+      const [a, b] = [t.a.p, t.b.p];
+      const line = CityGen.#round([a, ...t.line, b], 520);
+      const clear = line.slice(1).every((q, i) => {
+        const p = line[i];
+        const n = Math.ceil(distance(p, q) / 50);
+        for (let k = 0; k <= n; k++) {
+          const t = lerp2D(p, q, k / n);
+          const near = Math.min(distance(t, a), distance(t, b));
+          if (near < 320) continue;
+          if (close(t, 400).some((s) => s.distanceToPoint(t) < (["motorway", "ramp", "bridge"].includes(s.kind) ? 400 : near < 900 ? 220 : 300))) return false;
+          if (yards.some((y) => y.containsPoint(t) || y.distanceToPoint(t) < 120)) return false;
+        }
+        return true;
+      });
+      if (!clear) continue;
+      this.#cut([t.a, t.b]);
+      this.road(line, "country");
+      this.countryside = { line };
+      return;
+    }
+  }
+
+  /* ---- 6. the railway: from a station in a street at the edge of town, out through the fields, to
+     a station in another street ---- */
+
+  static STATION = 275; // from the middle of the street to the end of the track: the station is in between
 
   #railway() {
     const { box } = this;
-    const sides = [
-      { a: new Point(box.x0, box.y0), b: new Point(box.x1, box.y0), n: new Point(0, -1) },
-      { a: new Point(box.x1, box.y0), b: new Point(box.x1, box.y1), n: new Point(1, 0) },
-      { a: new Point(box.x1, box.y1), b: new Point(box.x0, box.y1), n: new Point(0, 1) },
-      { a: new Point(box.x0, box.y1), b: new Point(box.x0, box.y0), n: new Point(-1, 0) },
-    ].sort(() => this.rand() - 0.5);
     const { graph } = this.world;
-    const special = graph.segments.filter((s) => ["motorway", "ramp", "bridge"].includes(s.kind));
+    const { STATION } = CityGen;
+    this.rails = null;
     const yards = [...this.depots, ...(this.mall ? [this.mall] : [])].map((d) => new Polygon(d.yard));
-    for (const side of sides) {
-      const OFF = this.R(540, 640);
-      const along = normalize(subtract(side.b, side.a));
-      const knots = [];
-      const len = distance(side.a, side.b);
-      for (let k = 0; k <= 5; k++) {
-        const u = -0.02 + (k / 5) * 1.04;
-        knots.push(add(add(side.a, scale(along, u * len)), scale(side.n, OFF + (k == 0 || k == 5 ? 0 : this.R(-120, 120)))));
-      }
-      const curve = [];
-      for (let i = 0; i < knots.length - 1; i++) {
-        const [p0, p1, p2, p3] = [knots[Math.max(0, i - 1)], knots[i], knots[i + 1], knots[Math.min(knots.length - 1, i + 2)]];
-        for (let k = 0; k < 40; k++) {
-          const u = k / 40;
-          const f = (a, b, c, d) => 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (-a + 3 * b - 3 * c + d) * u * u * u);
-          curve.push(new Point(f(p0.x, p1.x, p2.x, p3.x), f(p0.y, p1.y, p2.y, p3.y)));
+    const SIDES = [new Point(0, -1), new Point(1, 0), new Point(0, 1), new Point(-1, 0)];
+    const edge = (out) => (out.x ? (out.x > 0 ? box.x1 : -box.x0) : out.y > 0 ? box.y1 : -box.y0);
+    const level = (p, out, top) => add(p, scale(out, top - dot(p, out)));
+    const arms = new Map();
+    for (const s of graph.segments) for (const p of [s.p1, s.p2]) arms.set(p, (arms.get(p) || 0) + 1);
+    // where the track can come in: straight up to a straight street, with nothing in the way
+    const leaves = this.#gates(180);
+    const close = this.#near();
+    const gates = SIDES.map((out) => CityGen.#thin(
+      leaves(out)
+        .filter((g) => g.split)
+        .map(({ split, p }) => {
+          let n = split.directionVector();
+          n = new Point(-n.y, n.x);
+          if (dot(n, out) < 0) n = scale(n, -1);
+          return { split, n, from: add(p, scale(n, STATION)), to: add(p, scale(n, STATION + 1050)) };
+        })
+        .filter(({ split, n, from, to }) => {
+          if (dot(n, out) < 0.85) return false;
+          for (let k = 0; k <= 22; k++) {
+            const q = lerp2D(from, to, k / 22);
+            if (close(q, 190).some((s) => s != split && s.distanceToPoint(q) < 190)) return false;
+            if (yards.some((y) => y.containsPoint(q) || y.distanceToPoint(q) < 230)) return false;
+          }
+          return true;
+        }), 500)
+    );
+    const tries = [];
+    SIDES.forEach((out, i) => {
+      const along = new Point(-out.y, out.x);
+      const next = SIDES[(i + 1) % 4];
+      for (const far of [1900, 2300, 2700]) {
+        const top = edge(out) + far;
+        for (const a of gates[i]) {
+          for (const b of gates[i]) {
+            const wide = dot(subtract(b.from, a.from), along);
+            if (wide > 1500) tries.push({ a, b, line: [level(a.to, out, top), level(b.to, out, top)], cost: far * 0.5 + Math.abs(wide - 3500) * 0.5 + this.rand() * 900 });
+          }
+          for (const b of gates[(i + 1) % 4]) {
+            const c = level(a.to, out, top);
+            const d = level(b.to, next, edge(next) + far);
+            const corner = level(c, next, edge(next) + far);
+            if (distance(c, corner) > 900 && distance(d, corner) > 900) tries.push({ a, b, line: [c, corner, d], cost: far * 0.5 + this.rand() * 900 });
+          }
         }
       }
-      curve.push(knots[knots.length - 1]);
+    });
+    // or to another town: into a tunnel in a hill, far out in the fields
+    for (const a of gates.flat()) {
+      for (const far of [3000, 2300]) {
+        for (const side of [0, -1200, 1200]) {
+          const n = new Point(-a.n.y, a.n.x);
+          const tip = add(add(a.to, scale(a.n, far)), scale(n, side));
+          tries.push({ a, b: null, line: [add(a.to, scale(a.n, far * 0.45)), tip, add(tip, scale(a.n, 900))], cost: 9000 - far + this.rand() * 900 });
+        }
+      }
+    }
+    tries.sort((x, y) => x.cost - y.cost);
+    for (const { a, b, line } of tries) {
+      const curve = CityGen.#round([a.from, a.to, ...line, ...(b ? [b.to, b.from] : [])], 700);
       const rails = [curve[0]];
       for (let i = 1, left = 0; i < curve.length; i++) {
         const [p, q] = [curve[i - 1], curve[i]];
@@ -750,19 +929,23 @@ class CityGen {
         }
         left = d - (at - 20);
       }
-      if (rails.length < 200) continue;
-      // clear of the motorway and its slip roads, of the yards, and of the town's own streets
+      const special = (s) => ["motorway", "ramp", "bridge"].includes(s.kind);
       const ok = rails.every((r, i) =>
-        special.every((s) => s.distanceToPoint(r) > 330) &&
         yards.every((y) => !y.containsPoint(r) && y.distanceToPoint(r) > 140) &&
         // only roads that cross it, and not where they meet other roads
-        graph.segments.every((s) => s.kind == "yard" || s.distanceToPoint(r) > 140 || this.#crosses(s, rails, i))
+        close(r, 330).every((s) => {
+          if (special(s)) return s.distanceToPoint(r) > 330;
+          if (s == a.split || (b && s == b.split) || s.distanceToPoint(r) > 140) return true;
+          if (i < 52 || i > rails.length - 53 || !this.#crosses(s, rails, i)) return false;
+          const hit = getIntersection(s.p1, s.p2, rails[Math.max(0, i - 8)], rails[Math.min(rails.length - 1, i + 8)]);
+          return [s.p1, s.p2].every((p) => arms.get(p) < 3 || distance(p, hit) > 190);
+        })
       );
       if (!ok) continue;
       this.rails = rails;
+      this.railAway = !b;
       return;
     }
-    this.rails = null;
   }
 
   // does this road cross the railway near rail point i, at a decent angle?
@@ -803,7 +986,7 @@ class CityGen {
     w.depots = this.depots.map((d) => ({ ...d, p: index.get(d.p), q: index.get(d.q) }));
     if (this.mall) w.mall = { ...this.mall, p: index.get(this.mall.p), q: index.get(this.mall.q) };
     w.roundabouts = this.rings.map(({ x, y, r, entries }) => ({ x, y, r, entries: entries.map((p) => index.get(p)) }));
-    if (this.rails) w.railway = { points: this.rails.map((p) => [Math.round(p.x), Math.round(p.y)]) };
+    if (this.rails) w.railway = { points: this.rails.map((p) => [Math.round(p.x), Math.round(p.y)]), away: this.railAway };
     // the index of what is where, for houses and trees
     const idx = new SegmentIndex(300);
     for (const s of graph.segments) idx.add({ s, kind: s.kind }, s.p1, s.p2);
@@ -1022,8 +1205,12 @@ class CityGen {
     // gardens, woods and lonely trees in the fields
     const { box } = this;
     const M = CityGen.MARGIN + 900;
-    for (let y = box.y0 - M; y < box.y1 + M; y += 165) {
-      for (let x = box.x0 - M; x < box.x1 + M; x += 165) {
+    const land = this.countryside ? this.countryside.line : [];
+    const reach = (k, f, off) => f(...land.map((p) => p[k] + off)); // (the woods go on past the country road)
+    const [x0, y0] = ["x", "y"].map((k) => Math.min(box[k + "0"] - M, reach(k, Math.min, -1700)));
+    const [x1, y1] = ["x", "y"].map((k) => Math.max(box[k + "1"] + M, reach(k, Math.max, 1700)));
+    for (let y = y0; y < y1; y += 165) {
+      for (let x = x0; x < x1; x += 165) {
         const c = new Point(x + (rand() - 0.5) * 110, y + (rand() - 0.5) * 110);
         const wood = this.fields(c);
         const inTown = c.x > box.x0 && c.x < box.x1 && c.y > box.y0 && c.y < box.y1;

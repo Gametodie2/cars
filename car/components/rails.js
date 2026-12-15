@@ -126,7 +126,7 @@ class Railway {
     this.stations = [
       { name: "Hilltop", end: 0 },
       { name: "South", end: 1 },
-    ].map((s) => this.#station(s, world));
+    ].map((s) => ({ ...this.#station(s), away: !!world.railway.away && s.end == 1 })); // `away`: the line goes on to another town, through a tunnel
     // the two tracks, drawn once
     this.tracks = [-1, 1].map((side) => this.#track(side));
     this.trains = [new Train(this, 0), new Train(this, 1)];
@@ -159,14 +159,13 @@ class Railway {
     return { points, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   }
 
-  // the platform along the single track at one end, on the side that is furthest from the roads
-  #station({ name, end }, world) {
-    const [s0, s1] = end ? [this.length - Railway.SINGLE, this.length - 30] : [30, Railway.SINGLE];
-    const mid = this.at((s0 + s1) / 2);
-    const n = new Point(-mid.h.y, mid.h.x);
-    const room = (k) => Math.min(...world.graph.segments.map((g) => g.distanceToPoint(add(mid, scale(n, k * 200)))));
-    const side = room(1) > room(-1) ? 1 : -1;
-    return { name, end, s0, s1, side, waiting: 3 + Math.floor(Math.random() * 6) };
+  // the platform along the single track at one end, and the station across the end of it, at the street
+  #station({ name, end }) {
+    const [s0, s1] = end ? [this.length - Railway.SINGLE, this.length - 20] : [20, Railway.SINGLE];
+    const tip = this.at(end ? this.length : 0);
+    const h = scale(tip.h, end ? 1 : -1); // to the street
+    const n = new Point(-h.y, h.x);
+    return { name, end, s0, s1, side: end ? 1 : -1, tip, h, n, waiting: 3 + Math.floor(Math.random() * 6) };
   }
 
   update(cars, people) {
@@ -355,11 +354,12 @@ class RailRenderer {
     this.#rails(ctx, tracks);
     // the platforms and the stations
     for (const s of railway.stations) {
+      if (s.away) continue;
       const { x, y } = railway.at((s.s0 + s.s1) / 2);
       if (seen({ x0: x, y0: y, x1: x, y1: y }, 500)) this.#platform(ctx, railway, s);
     }
     // a buffer stop at both ends
-    for (const s of [8, railway.length - 8]) {
+    for (const s of railway.stations[1].away ? [8] : [8, railway.length - 8]) {
       const p = railway.at(s);
       const n = new Point(-p.h.y, p.h.x);
       ctx.lineCap = "butt";
@@ -433,6 +433,35 @@ class RailRenderer {
     for (let s = s0; s <= s1; s += 20) along.push(railway.at(s));
     const edge = RailRenderer.#offset(along, side * 24);
     const out = RailRenderer.#offset(along, side * 78);
+    // the square in front, up to the pavement
+    const at = (u, v) => add(add(st.tip, scale(st.h, u)), scale(st.n, v));
+    ctx.fillStyle = "#c9c3b7";
+    RailRenderer.#path(ctx, [at(14, -190), at(14, 190), at(200, 190), at(200, -190)]);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(90, 84, 74, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let v = -190; v <= 190; v += 19) {
+      const [p, q] = [at(14, v), at(200, v)];
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+    }
+    for (let u = 33; u < 200; u += 19) {
+      const [p, q] = [at(u, -190), at(u, 190)];
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+    }
+    ctx.stroke();
+    // bicycles next to the door
+    for (let k = 0; k < 9; k++) {
+      const [p, q] = [at(152, 112 + k * 8), at(176, 112 + k * 8)];
+      ctx.strokeStyle = ["#2b5fb3", "#c0392b", "#2c3036", "#2f7d32"][k % 4];
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y);
+      ctx.stroke();
+    }
     ctx.fillStyle = "#cfcac0";
     RailRenderer.#path(ctx, [...edge, ...out.reverse()]);
     ctx.fill();
@@ -451,6 +480,10 @@ class RailRenderer {
   // the roof over the platform and the station building, and the people waiting
   drawStations(ctx, railway, near, eye) {
     for (const st of railway.stations) {
+      if (st.away) {
+        this.#hill(ctx, st, near, eye);
+        continue;
+      }
       const mid = railway.at((st.s0 + st.s1) / 2);
       if (!near(mid, 700)) continue;
       const n = new Point(-mid.h.y * st.side, mid.h.x * st.side);
@@ -469,9 +502,64 @@ class RailRenderer {
       }
       // the canopy over the platform
       this.#block(ctx, eye, [at(-170, 36), at(170, 36), at(170, 72), at(-170, 72)], 22, "#8f98a3", "#b8c0c8");
-      // the station: a long low building behind the platform
-      const base = [at(-130, 86), at(130, 86), at(130, 176), at(-130, 176)];
+      // the station: across the end of the track, with the doors to the street
+      const by = (u, v) => add(add(st.tip, scale(st.h, u)), scale(st.n, v));
+      const base = [by(38, -150), by(38, 150), by(140, 150), by(140, -150)];
       this.#block(ctx, eye, base, 46, "#b9876a", "#e6e1d8", st.name);
+    }
+  }
+
+  // the hill the line goes into: over the trains, so they drive in and are gone
+  #hill(ctx, st, near, eye) {
+    const { tip, h, n } = st;
+    const at = (u, v) => add(add(tip, scale(h, u)), scale(n, v));
+    const mid = at(-330, 0);
+    if (!near(mid, 900)) return;
+    const { hash } = TownRenderer;
+    const grass = this.season.grass.base;
+    const ring = (k, up) =>
+      Array.from({ length: 34 }, (_, i) => {
+        const a = (i / 34) * 6.283;
+        const wob = 1 + 0.06 * Math.sin(a * 3 + 1) + 0.04 * Math.sin(a * 5 + 2);
+        // straight at the mouth, where the track goes in
+        const u = Math.max(-372, Math.cos(a) * 470 * wob);
+        return this.raised(at(-330 + u * k, Math.sin(a) * 300 * wob * k), eye, up);
+      });
+    const shape = (points, color) => {
+      ctx.fillStyle = color;
+      RailRenderer.#path(ctx, points);
+      ctx.closePath();
+      ctx.fill();
+    };
+    shape(ring(1.03, 0), "rgba(20, 40, 20, 0.25)");
+    for (const [k, up, light] of [[1, 0, 0.18], [0.94, 30, 0.1], [0.84, 60, 0], [0.7, 84, -0.06], [0.52, 102, -0.12], [0.3, 112, -0.18]]) {
+      shape(ring(k, up), grass);
+      shape(ring(k, up), light > 0 ? `rgba(16, 40, 20, ${light})` : `rgba(240, 255, 200, ${-light})`);
+    }
+    // the mouth, in a wall of stone
+    const wall = (v0, v1, z0, z1, color) => shape([this.raised(at(-704, v0), eye, z0), this.raised(at(-704, v1), eye, z0), this.raised(at(-704, v1), eye, z1), this.raised(at(-704, v0), eye, z1)], color);
+    ctx.lineCap = "butt";
+    const [p, q] = [at(-708, -74), at(-708, 74)].map((p) => this.raised(p, eye, 52));
+    wall(-74, 74, 0, 52, "#8f8a80");
+    wall(-30, 30, 0, 40, "#15181c");
+    ctx.strokeStyle = "#d6d0c4";
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+    ctx.stroke();
+    // trees on it
+    for (let i = 0; i < 16; i++) {
+      const a = hash(i, 3) * 6.28;
+      const k = 0.25 + hash(i, 4) * 0.6;
+      const c = this.raised(at(-330 + Math.cos(a) * 340 * k, Math.sin(a) * 270 * k), eye, 108 - k * 60);
+      const r = 17 + hash(i, 5) * 16;
+      for (const [f, d] of [[1, 0.5], [0.75, 0.68], [0.45, 0.85]]) {
+        ctx.fillStyle = `rgb(${this.season.leaf(hash(i, 6) * 0.7).map((x) => Math.round(x * d))})`;
+        ctx.beginPath();
+        ctx.arc(c.x - r * (1 - f) * 0.4, c.y - r * (1 - f) * 0.4, r * f, 0, 7);
+        ctx.fill();
+      }
     }
   }
 

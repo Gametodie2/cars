@@ -86,7 +86,7 @@ class Site {
     const centre = world.graph.points.reduce((s, p) => add(s, scale(p, 1 / world.graph.points.length)), new Point(0, 0));
     for (const [x, y] of map.edges) {
       const key = RoadMap.key(x, y);
-      if (!map.drives(x, y) || !map.drives(y, x) || [map.motorway, map.ramps, map.bridges, map.yards, map.wide, map.closed].some((s) => s && s.has(key))) continue;
+      if (!map.drives(x, y) || !map.drives(y, x) || [map.motorway, map.ramps, map.bridges, map.yards, map.wide, map.country, map.closed].some((s) => s && s.has(key))) continue;
       const len = map.length(x, y);
       if (len < 460) continue;
       for (const [a, b] of [[x, y], [y, x]]) {
@@ -214,25 +214,38 @@ class Sites {
 
   /* ---- the trucks ---- */
 
+  static TRUCKS = {
+    tipper: { color: "#ffffff", full: "#8a6f4d", job: "Dump truck driver", comes: "Coming to fetch earth", goes: "Taking the earth away" },
+    mixer: { color: "#eef0f2", job: "Concrete mixer driver", comes: "Bringing concrete", goes: "Back to the concrete plant" },
+    milk: { color: "#ffffff", job: "Milk lorry driver", comes: "Coming to fetch the milk", goes: "Taking the milk to the dairy" }, // (farms.js)
+  };
+
   #trucks(s, i, k, dt) {
+    const want = i == 0 && k < 0.92 ? "tipper" : i == 1 && k < 0.5 && !s.mixed ? "mixer" : null;
+    if (this.visit(s, want, want == "tipper" ? 16 : 24, dt) == "mixer") s.mixed = true;
+  }
+
+  /* lets a truck come to a strip next to the road and go again. `s`: { p, q, along, o, h: where the
+     road is; lay, angle: where it stands }, `want`: which one is needed, `stay`: how many seconds.
+     Returns the model of the one that is sent on its way now */
+  visit(s, want, stay, dt) {
     const { town } = this;
     if (s.coming && (!town.cars.includes(s.coming) || s.coming.damaged)) s.coming = null;
     if (s.truck) {
       const t = s.truck;
       t.t += dt;
       if (t.model == "tipper") t.load = Math.min(1, t.t / 14);
-      if (t.t > (t.model == "tipper" ? 16 : 24)) this.#leave(s);
+      if (t.t > stay) this.#leave(s);
       return;
     }
-    const want = i == 0 && k < 0.92 ? "tipper" : i == 1 && k < 0.5 && !s.mixed ? "mixer" : null;
     if (!want || s.coming || (s.next -= dt) > 0) return;
     s.next = 6;
     const car = town.add("#e9e6df", town.carInfos[0], false, null, null, { errand: new Errand(), close: s.o });
     if (!car) return;
-    if (want == "mixer") s.mixed = true;
+    const kind = Sites.TRUCKS[want];
     s.coming = car;
-    Object.assign(car, { model: want, color: want == "tipper" ? "#ffffff" : "#eef0f2", siteTruck: true, style: null, driver: Citizens.make("adult"), purpose: want == "tipper" ? "Coming to fetch earth" : "Bringing concrete" });
-    car.driver.job = want == "tipper" ? "Dump truck driver" : "Concrete mixer driver";
+    Object.assign(car, { model: want, color: kind.color, siteTruck: true, style: null, driver: Citizens.make("adult"), purpose: kind.comes });
+    car.driver.job = kind.job;
     const there = () => {
       const spot = { x: s.lay.x, y: s.lay.y, angle: s.angle };
       const road = { x: car.x, y: car.y };
@@ -246,6 +259,7 @@ class Sites {
     };
     car.nav.delivery.go({ p: s.p, q: s.q, along: s.along + dot(subtract(s.lay, s.o), s.h), before: 95, there });
     car.nav.reroute();
+    return want;
   }
 
   #leave(s) {
@@ -257,7 +271,7 @@ class Sites {
     const road = { x: car.x, y: car.y, angle: car.angle };
     const t = s.truck;
     s.truck = null;
-    Object.assign(car, { model: t.model, color: t.model == "tipper" ? "#8a6f4d" : "#eef0f2", siteTruck: true, home: true, style: null, driver: t.driver, purpose: t.model == "tipper" ? "Taking the earth away" : "Back to the concrete plant", x: s.lay.x, y: s.lay.y, angle: s.angle });
+    Object.assign(car, { model: t.model, color: Sites.TRUCKS[t.model].full || Sites.TRUCKS[t.model].color, siteTruck: true, home: true, style: null, driver: t.driver, purpose: Sites.TRUCKS[t.model].goes, x: s.lay.x, y: s.lay.y, angle: s.angle });
     const h = Glide.dir(road.angle);
     const free = () =>
       town.cars.every((c) => {

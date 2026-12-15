@@ -3,7 +3,7 @@
    up to the neural network, which senses the stop coming closer with the same neuron that senses a
    depot. People wait at the stops and get on. */
 class BusStop {
-  static NAMES = ["Central Park", "Market", "Station", "School", "Library", "Old Mill", "Hospital", "Stadium", "Hilltop", "Riverside"];
+  static NAMES = ["Central Park", "Market", "Station", "School", "Library", "Old Mill", "Hospital", "Stadium", "Windmill", "Riverside"];
 
   constructor(map, a, b, name) {
     Object.assign(this, { a, b, name, type: "busstop", waiting: 1 + Math.floor(Math.random() * 4) });
@@ -41,11 +41,15 @@ class BusStop {
 function placeBusStops(world, map) {
   const special = (a, b) => ["motorway", "ramps", "bridges", "yards", "wide"].some((k) => map[k] && map[k].has(RoadMap.key(a, b)));
   const tunnels = world.tunnels || [];
+  const rails = world.railway ? world.railway.points : [];
+  const stations = rails.length ? (world.railway.away ? [rails[0]] : [rails[0], rails.at(-1)]).map(([x, y]) => new Point(x, y)) : [];
   const candidates = [];
   for (const [x, y] of map.edges) {
     if (map.length(x, y) < 480 || special(x, y) || !map.drives(x, y) || !map.drives(y, x)) continue;
     for (const [a, b] of [[x, y], [y, x]]) {
       const stop = new BusStop(map, a, b, "");
+      // in front of a station? Then on the side of the entrance
+      stop.station = stations.find((s) => distance(s, stop.center) < 420 && distance(s, add(stop.center, stop.out)) < distance(s, stop.center));
       const shelter = add(stop.center, scale(stop.out, 62));
       if (tunnels.some((t) => t.covers(stop.center, 120))) continue;
       if ([...(world.depots || []), ...(world.mall ? [world.mall] : [])].some((d) => distance(d.door, stop.center) < 520)) continue;
@@ -59,6 +63,10 @@ function placeBusStops(world, map) {
   const stops = [first];
   // the others as far from each other as can be, but not out in the country
   const middle = scale(map.points.reduce((s, p) => add(s, p), new Point(0, 0)), 1 / map.points.length);
+  for (const s of stations) {
+    const stop = candidates.find((c) => c.station == s);
+    if (stop && !stops.includes(stop)) stops.push(stop);
+  }
   while (stops.length < 9) {
     let best = null;
     for (const c of candidates) {
@@ -69,7 +77,8 @@ function placeBusStops(world, map) {
     if (!best) break;
     stops.push(best.c);
   }
-  stops.forEach((s, i) => (s.name = BusStop.NAMES[i % BusStop.NAMES.length]));
+  const names = BusStop.NAMES.filter((n) => n != "Station");
+  stops.forEach((s, i) => (s.name = s.station ? `Station ${s.station == stations[0] ? "Hilltop" : "South"}` : names[i % names.length]));
   // two lines: the stops on one side of the first, and on the other, in a round
   const around = (s) => Math.atan2(s.center.y - first.center.y, s.center.x - first.center.x);
   const rest = stops.slice(1).sort((p, q) => around(p) - around(q));

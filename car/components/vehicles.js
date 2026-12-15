@@ -455,6 +455,51 @@ const Vehicles = (() => {
         blinkers(g, o, [-34], 28);
       },
     },
+    // for the farms (farms.js)
+    milk: {
+      len: 72,
+      wid: 25,
+      draw: (g, o, c) => {
+        tyres(g, 25, [-26, -16, 26], 8);
+        rr(g, -36, -8, 56, 16, 2, "#3b4048");
+        const s = g.createLinearGradient(0, -12, 0, 12);
+        s.addColorStop(0, "#98a1a9");
+        s.addColorStop(0.35, "#ffffff");
+        s.addColorStop(0.6, "#e6ebef");
+        s.addColorStop(1, "#8b949c");
+        rr(g, -35, -11.6, 51, 23.2, 10, s);
+        for (const x of [-22, -9, 4]) rr(g, x, -11.6, 1, 23.2, 0, "rgba(90, 100, 110, 0.4)");
+        for (const x of [-24, -9, 6]) {
+          g.beginPath();
+          g.arc(x, 0, 3, 0, 7);
+          g.fillStyle = "#7d868e";
+          g.fill();
+        }
+        for (const y of [-1, 1]) rr(g, -30, y > 0 ? 7 : -9.5, 40, 2.5, 1, "#2f7fc4");
+        cab(g, 36, 19, 25, "#2f7fc4");
+        tailLamps(g, -36, 25, o);
+        blinkers(g, o, [34, -34], 25);
+      },
+    },
+    farmTractor: {
+      len: 42,
+      wid: 25,
+      draw: (g, o, c) => {
+        for (const y of [-1, 1]) {
+          rr(g, -20, y * 10 - 3.6, 20, 7.2, 2, TYRE);
+          rr(g, 9, y * 8.6 - 2.4, 11, 4.8, 1.6, TYRE);
+        }
+        rr(g, -18, -6, 12, 12, 2, "#2c3036");
+        rr(g, 1, -5.4, 20, 10.8, 3, c);
+        rr(g, 3, -1.8, 16, 3.6, 1.6, "rgba(255, 255, 255, 0.28)");
+        rr(g, 9, 4.4, 3, 3, 1.5, "#2c3036");
+        for (const y of [-1, 1]) rr(g, -17, y > 0 ? 6.8 : -11.8, 15, 5, 2, c);
+        rr(g, -13, -8, 15, 16, 2.5, GLASS);
+        rr(g, -11.4, -6.5, 11, 13, 2, c);
+        rr(g, -6.5, -2, 4, 4, 2, "#ffa21f"); // the orange light
+        blinkers(g, o, [19, -19], 22);
+      },
+    },
     // for the building site (sites.js)
     tipper: {
       len: 64,

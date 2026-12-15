@@ -123,12 +123,14 @@ class Cyclist extends Person {
   // the strips as pieces to draw: { path, signs, x0, y0, x1, y1 }
   static lanesOf(footpaths) {
     const lanes = [];
+    const { graph, countrys = [] } = footpaths.world;
+    const land = countrys.map(([a, b]) => new Segment(graph.points[a], graph.points[b]));
     for (const { points } of footpaths.paths) {
       const n = points.length;
       for (let i = 0; i < n; i += 60) {
         const piece = [];
         for (let k = i; k <= Math.min(n, i + 60); k++) piece.push(points[k % n]);
-        const ok = piece.map((p) => !footpaths.isMotorway(p));
+        const ok = piece.map((p) => !footpaths.isMotorway(p) && !land.some((s) => s.distanceToPoint(p) < 75)); // (no strip out in the country)
         if (!ok.some(Boolean)) continue;
         const path = new Path2D();
         piece.forEach((p, k) => ok[k] && (k && ok[k - 1] ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y)));

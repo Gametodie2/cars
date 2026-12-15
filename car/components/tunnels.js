@@ -96,7 +96,7 @@ class Tunnel {
         }
         const key = [...road].sort((a, b) => a - b).join();
         // only where cars come
-        if (road.slice(1).some((b, i) => map.yards.has(RoadMap.key(road[i], b)))) continue;
+        if (road.slice(1).some((b, i) => map.yards.has(RoadMap.key(road[i], b)) || map.country.has(RoadMap.key(road[i], b)))) continue;
         if (seen.has(key) || !road.slice(1).every((b, i) => (next.get(road[i]) || []).includes(b))) continue;
         seen.add(key);
         Tunnel.#along(world, road.map((i) => points[i]), found);

@@ -66,6 +66,8 @@ class Scenery {
       for (let i = 0; i < 4; i++) stamp(this.house, p[i], p[(i + 1) % 4], 125);
       stamp(this.house, p[0], p[2], 125);
     }
+    const { points: all } = this.world.graph;
+    for (const [a, b] of this.world.countrys || []) stamp(this.house, all[a], all[b], 620); // the land of the farms
     this.hill = new Uint8Array(size);
     for (const { line } of this.world.tunnels) {
       for (let i = 0; i < line.length - 1; i++) stamp(this.hill, line[i], line[i + 1], 330);

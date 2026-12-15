@@ -56,7 +56,12 @@ class Errand {
       this.goal = null;
       this.trips = [];
       goal.there(car);
-    } else if (this.trips.length && away != null && away < -60) car.nav.reroute(); // past it (it could not stop in time): round the block
+    } else if (this.trips.length && away != null && away < -60) {
+      car.nav.reroute(); // past it (it could not stop in time, or it just left next to it): round the block
+      const [trip] = this.trips;
+      // (back to this same piece of road: then it is about the next time it gets here)
+      if (trip && RoadMap.key(trip.a, trip.b) == car.nav.piece && trip.a == car.nav.route[car.nav.at]) trip.round = true;
+    }
   }
 }
 

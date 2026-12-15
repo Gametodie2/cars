@@ -57,7 +57,7 @@ class Junctions {
     // whoever has it stands waiting for the next junction: no use waiting for each other
     const jam = now && car.still > 150 && [...now.cars].every((c) => c.wait != null && Math.abs(c.speed) < 0.05);
     const follow = now && now.from == next.from && [...now.cars].every((c) => distance(c, car) > Junctions.GAP || (car.wide && c.wide && c.nav.lane != nav.lane)); // (or next to it, in the other lane)
-    if ((!now || follow || jam) && clear && this.#ready(car, next.away)) {
+    if ((!now || follow || jam) && clear && this.#ready(car, next.away) && (merge || ring || car.still > 2400 || this.#room(car, next, pos, cars))) {
       if (now) now.cars.add(car);
       else this.busy.set(next.j, { from: next.from, cars: new Set([car]) });
     } else {
@@ -70,6 +70,35 @@ class Junctions {
       else if (now) now.cars.add(car);
       else this.busy.set(next.j, { from: next.from, cars: new Set([car]) });
     }
+  }
+
+  /* keep the junction clear: is there room for the whole car on the other side? Two junctions close
+     together count as one: nobody stops in between, where a lorry would block the first */
+  #room(car, next, pos, cars) {
+    const long = car.trailer ? 175 : 70;
+    const after = pos.find((p) => p.away > next.away + 1);
+    if (after && after.away - next.away < long + 2 * Junctions.CLEAR) {
+      const there = this.busy.get(after.j);
+      if (there && !there.cars.has(car) && there.from != after.from && car.still < 900) return false;
+    }
+    // the last of a queue on the road it goes to
+    const path = car.nav.route.slice(car.nav.at + 1);
+    const i = path.indexOf(next.j);
+    const out = path[i + 1];
+    if (i < 0 || out === undefined) return true;
+    const p = this.map.points[next.j];
+    const h = this.map.heading(next.j, out);
+    for (const c of cars) {
+      if (c == car || c.glide || Math.abs(c.speed) > 0.5 || (c.level || 0) != (car.level || 0)) continue;
+      for (const o of c.trailer ? [c, c.trailer] : [c]) {
+        const d = subtract(o, p);
+        const ahead = dot(d, h);
+        const right = -d.x * h.y + d.y * h.x;
+        if (ahead < 20 || ahead > Junctions.CLEAR + long || right < 4 || right > (car.wide ? 95 : 48)) continue;
+        if (-Math.sin(c.angle) * h.x - Math.cos(c.angle) * h.y > 0.3) return false;
+      }
+    }
+    return true;
   }
 
   #release(j, car) {

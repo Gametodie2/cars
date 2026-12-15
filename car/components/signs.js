@@ -258,7 +258,7 @@ function placeSigns(world, map) {
       if (length < 350) continue;
       const choices = length > 900 && turns < 0.6 ? [70, 70, 50, 30] : [50, 50, 30];
       const key = RoadMap.key(road[0], road[1]);
-      const limit = map.wide.has(key) ? 50 : map.motorway.has(key) ? 120 : map.ramps.has(key) ? 50 : map.yards.has(key) ? 30 : choices[Math.floor(Math.random() * choices.length)];
+      const limit = map.wide.has(key) ? 50 : map.motorway.has(key) ? 120 : map.ramps.has(key) ? 50 : map.yards.has(key) ? 30 : map.country.has(key) ? 70 : choices[Math.floor(Math.random() * choices.length)];
       for (const way of [road, back]) {
         if (!ends.has(way[0]) || !map.drives(way[0], way[1])) continue; // a dead end, or no entry
         if (limit == 120 && map.free.has(way[0]) && !map.motorwayEnds.includes(way[0])) continue; // you are on it already
@@ -274,7 +274,7 @@ function placeSigns(world, map) {
           left -= len;
         }
       }
-      if (limit == 120 || map.ramps.has(key)) continue;
+      if (limit == 120 || map.ramps.has(key) || map.country.has(key)) continue;
       // and on a long straight piece there may be a zebra crossing
       for (let i = 0; i < road.length - 1; i++) {
         const len = map.length(road[i], road[i + 1]);

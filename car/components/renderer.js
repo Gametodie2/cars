@@ -14,11 +14,12 @@ class TownRenderer {
     this.scenery = new SceneryRenderer(scenery);
     this.daylight = daylight;
     const boxed = TownRenderer.#boxed;
-    this.roads = world.envelopes.map((e) => boxed({ points: e.poly.points }, e.poly.points));
+    this.roads = world.envelopes.map((e) => boxed({ points: e.poly.points, country: !!e.skeleton && e.skeleton.kind == "country" }, e.poly.points));
     const ordinary = TownRenderer.ordinaryRoads(world); // (the motorway is drawn on its own: motorway.js)
     this.motorway = new MotorwayRenderer(world);
     this.buses = new BusRenderer();
     this.rails = new RailRenderer(TownRenderer.#raised);
+    this.rails.season = Seasons.of(world);
     this.stops = (world.busLines || []).flatMap((l) => l.stops).filter((s, i, all) => all.indexOf(s) == i);
     this.trucks = new TruckRenderer(world.depots || [], TownRenderer.#raised);
     this.lanes = TownRenderer.#without(ordinary, world, world.oneWay, world.wides).map((s) => boxed({ points: [s.p1, s.p2] }, [s.p1, s.p2]));
@@ -27,6 +28,8 @@ class TownRenderer {
     this.life = new LifeRenderer(world, TownRenderer.#raised);
     this.mall = world.mall;
     this.sites = new SiteRenderer(world.sites || [], TownRenderer.#raised);
+    this.farms = new FarmRenderer(world.farms || { plots: [], turbines: [] }, this.season, daylight, TownRenderer.#raised);
+    this.world = world;
     this.islands = world.roundabouts || [];
     // what the graphics settings switch off on slower computers (settings.js)
     this.quality = { shadows: true, detail: 2, windows: true, sky: true };
@@ -72,6 +75,7 @@ class TownRenderer {
     const { railway } = this;
     this.downtown.drawGround(ctx, near);
     this.homes.drawGardens(ctx, seen, this.tint || TownRenderer.TINT, this.season);
+    this.farms.drawGround(ctx, near);
     this.scenery.drawBridges(ctx, near);
     this.trucks.drawYards(ctx, near);
     this.life.drawGround(ctx, near);
@@ -138,7 +142,7 @@ class TownRenderer {
     });
     const lengths = points.map((p, i) => distance(p, points[(i + 1) % 4]));
     const ridge = [average(points[0], points[1]), average(points[2], points[3])];
-    const item = { house: true, points, middle, normals, lengths, ridge, height: b.height, tower: b.tower, site: b.site, ...TownRenderer.houseColors(b), ...(b.tower ? Downtown.colors(points[0]) : {}) };
+    const item = { house: true, points, middle, normals, lengths, ridge, height: b.height, tower: b.tower, site: b.site, solar: Farms.roofPanels(b), ...TownRenderer.houseColors(b), ...(b.tower ? Downtown.colors(points[0]) : {}) };
     return TownRenderer.#boxed(item, points);
   }
 
@@ -225,7 +229,7 @@ class TownRenderer {
   }
 
   static lampsOf(world) {
-    return TownRenderer.lampPosts(world, TownRenderer.ordinaryRoads(world)).filter(
+    return TownRenderer.lampPosts(world, TownRenderer.#without(world.graph.segments, world, world.motorways, world.ramps, world.bridges, world.countrys)).filter(
       (l) =>
         ![...(world.depots || []), ...(world.mall ? [world.mall] : [])].some((d) => distance(l, d.door) < 330) &&
         !(world.tunnels || []).some((t) => t.covers(l, 25)) &&
@@ -261,7 +265,7 @@ class TownRenderer {
   draw(ctx, viewport, { cars, people, bestCar, dpr, railway, senses = true }) {
     const { zoom } = viewport;
     this.zoom = zoom;
-    const eye = scale(viewport.getOffset(), -1);
+    const eye = (this.eye = scale(viewport.getOffset(), -1));
     const w = (ctx.canvas.width / dpr / 2) * zoom;
     const h = (ctx.canvas.height / dpr / 2) * zoom;
     const view = (this.view = { x0: eye.x - w, y0: eye.y - h, x1: eye.x + w, y1: eye.y + h });
@@ -294,6 +298,7 @@ class TownRenderer {
     this.roadLayer.draw(ctx, sharp, detail + "," + this.flat, now);
     this.downtown.drawAlive(ctx, near);
     this.sites.drawFlat(ctx, near);
+    this.farms.drawFlat(ctx, near, detail > 0 && zoom / dpr < 2.6);
     this.homes.drawParked(ctx, seen, this.quality.shadows ? this.daylight.shadow : null);
     this.life.drawParked(ctx, near);
     if (this.heat) this.#drawHeat(ctx, near);
@@ -304,6 +309,7 @@ class TownRenderer {
     if (this.game) this.game.drawUnder(ctx);
     this.#drawShadows(ctx, visible);
     if (this.quality.shadows) this.sites.drawShadows(ctx, near, this.daylight.shadow);
+    if (this.quality.shadows) this.farms.drawShadows(ctx, near, this.world.energy);
     this.tunnels.drawShadows(ctx, seen, this.daylight.shadow);
     const tiny = zoom / dpr > 2.4; // from this far away people are a few pixels: no arms and legs
     for (const p of visible.people) p.draw(ctx, tiny);
@@ -320,6 +326,7 @@ class TownRenderer {
     this.trucks.drawDepots(ctx, near, eye);
     this.life.drawMall(ctx, near, eye);
     this.sites.drawFence(ctx, near, eye);
+    this.farms.drawTall(ctx, near, eye, this.world.energy);
     if (railway) this.rails.drawStations(ctx, railway, near, eye);
     this.#drawLampPosts(ctx, visible.lamps, eye);
     this.tunnels.drawHills(ctx, seen, eye, !detail);
@@ -330,6 +337,7 @@ class TownRenderer {
       if (i.site) this.sites.drawFinish(ctx, i.site, eye);
     }
     this.sites.drawCranes(ctx, near, eye);
+    this.farms.drawTurbines(ctx, near, eye, this.world.energy);
     if (this.quality.sky) this.scenery.drawSky(ctx, this.daylight, near);
     this.#drawLight(ctx, visible, eye, zoom, dpr);
     if (this.game) this.game.drawOver(ctx);
@@ -526,10 +534,18 @@ class TownRenderer {
       }
       ctx.stroke();
     };
-    ctx.beginPath();
-    for (const o of this.roads) if (seen(o, 60)) TownRenderer.#trace(ctx, o.points);
     ctx.lineJoin = "round";
     ctx.lineCap = "butt";
+    // out in the country: no pavement, a verge of grass and grit
+    ctx.beginPath();
+    for (const o of this.roads) if (o.country && seen(o, 60)) TownRenderer.#trace(ctx, o.points);
+    for (const [width, color] of this.season.snow ? [[58, "#dcdcd6"], [26, "#c9c3b7"]] : [[58, "rgba(150, 156, 92, 0.55)"], [26, "#a89c78"], [9, "#8d8467"]]) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    for (const o of this.roads) if (!o.country && seen(o, 60)) TownRenderer.#trace(ctx, o.points);
     // the grit and the tiles only close up: from far away you do not see them, and they cost time
     const fine = this.quality.detail > 0 && this.zoom < 2.2;
     if (fine && !this.asphalt) {
@@ -547,6 +563,7 @@ class TownRenderer {
       ctx.strokeStyle = color;
       ctx.stroke();
     }
+    for (const o of this.roads) if (o.country && seen(o, 60)) TownRenderer.#trace(ctx, o.points);
     ctx.fillStyle = fine ? this.asphalt : "#6d7178";
     ctx.fill();
     if (fine) {
@@ -985,6 +1002,12 @@ class TownRenderer {
       TownRenderer.#trace(ctx, quad);
       ctx.fill();
       ctx.stroke();
+      // some houses make their own power
+      if (b.solar && i == 0) {
+        const at = (u, v) => lerp2D(lerp2D(quad[0], quad[1], u), lerp2D(quad[3], quad[2], u), v);
+        FarmRenderer.panels(ctx, at, 0.2, 0.8, 0.2, 0.78, 5, 2, this.daylight.sun);
+        continue;
+      }
       // rows of tiles
       if (!detail) continue;
       ctx.lineWidth = 1.5;
@@ -1172,6 +1195,7 @@ class TownRenderer {
     ctx.fill();
     ctx.globalCompositeOperation = "lighter";
     for (const l of lamps) this.#spot(ctx, l.head, "255, 215, 150", 26);
+    this.farms.drawLights(ctx, (p, m) => p.x > this.view.x0 - m && p.x < this.view.x1 + m && p.y > this.view.y0 - m && p.y < this.view.y1 + m, this.eye, (p, c, r) => this.#spot(ctx, p, c, r), this.world.energy);
     // the shopping centre: light from the shop fronts over the car park, lamps between the bays
     const { mall } = this;
     if (mall) {

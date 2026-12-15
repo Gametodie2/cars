@@ -2,7 +2,7 @@
    car's rays (as if there were a fence). It only decides WHERE to go: steering, braking and
    stopping stay up to the neural network. Dead ends are left out. */
 class RoadMap {
-  constructor(graph, { motorways = [], ramps = [], bridges = [], yards = [], wides = [], oneWay = [], motorwayEnds = [], closed = CLOSED, roundabouts = [] } = {}) {
+  constructor(graph, { motorways = [], ramps = [], bridges = [], yards = [], wides = [], countrys = [], oneWay = [], motorwayEnds = [], closed = CLOSED, roundabouts = [] } = {}) {
     const keys = (list) => new Set(list.map(([a, b]) => RoadMap.key(a, b)));
     this.motorway = keys(motorways);
     this.ramps = keys(ramps);
@@ -11,6 +11,7 @@ class RoadMap {
     this.yards = keys(yards); // of the depots: only for trucks that have to be there
     this.motorwayEnds = motorwayEnds;
     this.wide = keys(wides); // two lanes each way
+    this.country = keys(countrys); // out along the farms (farms.js)
     this.points = graph.points;
     const id = (p) => this.points.findIndex((q) => q.x == p.x && q.y == p.y);
     const seen = new Set(); // the map has a few roads that were drawn twice
@@ -299,7 +300,7 @@ class Navigator {
     const trip = this.delivery && this.delivery.trips[0];
     if (!trip) return -1;
     const { route } = this;
-    for (let i = this.at; i < route.length - 1; i++) if (route[i] == trip.a && route[i + 1] == trip.b) return i;
+    for (let i = this.at + (trip.round ? 1 : 0); i < route.length - 1; i++) if (route[i] == trip.a && route[i + 1] == trip.b) return i;
     return -1;
   }
 
@@ -382,6 +383,8 @@ class Navigator {
       if (dot(subtract(car, p), into) < 0 || distance(car, p) > (this.map.big(b) || this.map.wide.has(this.piece) ? 170 : 90)) break;
       this.lane = this.#lanes()[this.at + 1];
       this.at++;
+      const trip = this.delivery && this.delivery.trips[0];
+      if (trip) trip.round = false;
       this.#plan();
     }
     if (this.shift) return [...this.borders, ...this.shift.walls];
