@@ -480,10 +480,7 @@ class RailRenderer {
   // the roof over the platform and the station building, and the people waiting
   drawStations(ctx, railway, near, eye) {
     for (const st of railway.stations) {
-      if (st.away) {
-        this.#hill(ctx, st, near, eye);
-        continue;
-      }
+      if (st.away) continue;
       const mid = railway.at((st.s0 + st.s1) / 2);
       if (!near(mid, 700)) continue;
       const n = new Point(-mid.h.y * st.side, mid.h.x * st.side);
@@ -509,58 +506,38 @@ class RailRenderer {
     }
   }
 
-  // the hill the line goes into: over the trains, so they drive in and are gone
-  #hill(ctx, st, near, eye) {
-    const { tip, h, n } = st;
-    const at = (u, v) => add(add(tip, scale(h, u)), scale(n, v));
-    const mid = at(-330, 0);
-    if (!near(mid, 900)) return;
-    const { hash } = TownRenderer;
-    const grass = this.season.grass.base;
-    const ring = (k, up) =>
-      Array.from({ length: 34 }, (_, i) => {
-        const a = (i / 34) * 6.283;
-        const wob = 1 + 0.06 * Math.sin(a * 3 + 1) + 0.04 * Math.sin(a * 5 + 2);
-        // straight at the mouth, where the track goes in
-        const u = Math.max(-372, Math.cos(a) * 470 * wob);
-        return this.raised(at(-330 + u * k, Math.sin(a) * 300 * wob * k), eye, up);
+  /* a line to another town goes down between two walls, and on under the ground (tunnels.js) */
+  #under(railway) {
+    if (this.under === undefined) {
+      const L = railway.length;
+      const part = (from, to) => Array.from({ length: Math.round((to - from) / 20) + 1 }, (_, i) => {
+        const { x, y } = railway.at(from + i * 20);
+        return new Point(x, y);
       });
-    const shape = (points, color) => {
-      ctx.fillStyle = color;
-      RailRenderer.#path(ctx, points);
-      ctx.closePath();
-      ctx.fill();
-    };
-    shape(ring(1.03, 0), "rgba(20, 40, 20, 0.25)");
-    for (const [k, up, light] of [[1, 0, 0.18], [0.94, 30, 0.1], [0.84, 60, 0], [0.7, 84, -0.06], [0.52, 102, -0.12], [0.3, 112, -0.18]]) {
-      shape(ring(k, up), grass);
-      shape(ring(k, up), light > 0 ? `rgba(16, 40, 20, ${light})` : `rgba(240, 255, 200, ${-light})`);
+      this.under = railway.stations[1].away ? { ramp: part(L - 940, L - 720).reverse(), top: part(L - 720, L) } : null;
     }
-    // the mouth, in a wall of stone
-    const wall = (v0, v1, z0, z1, color) => shape([this.raised(at(-704, v0), eye, z0), this.raised(at(-704, v1), eye, z0), this.raised(at(-704, v1), eye, z1), this.raised(at(-704, v0), eye, z1)], color);
-    ctx.lineCap = "butt";
-    const [p, q] = [at(-708, -74), at(-708, 74)].map((p) => this.raised(p, eye, 52));
-    wall(-74, 74, 0, 52, "#8f8a80");
-    wall(-30, 30, 0, 40, "#15181c");
-    ctx.strokeStyle = "#d6d0c4";
-    ctx.lineWidth = 12;
+    return this.under;
+  }
+
+  drawCutting(ctx, railway, near, eye, shadow) {
+    const u = this.#under(railway);
+    if (u && near(u.ramp[0], 400)) TunnelRenderer.cutting(ctx, u.ramp, 46, this.raised, eye, shadow);
+  }
+
+  // over the trains, so they go in and are gone
+  drawTop(ctx, railway, near, eye, grass) {
+    const u = this.#under(railway);
+    if (!u || !near(u.top[u.top.length >> 1], 800)) return;
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(q.x, q.y);
-    ctx.stroke();
-    // trees on it
-    for (let i = 0; i < 16; i++) {
-      const a = hash(i, 3) * 6.28;
-      const k = 0.25 + hash(i, 4) * 0.6;
-      const c = this.raised(at(-330 + Math.cos(a) * 340 * k, Math.sin(a) * 270 * k), eye, 108 - k * 60);
-      const r = 17 + hash(i, 5) * 16;
-      for (const [f, d] of [[1, 0.5], [0.75, 0.68], [0.45, 0.85]]) {
-        ctx.fillStyle = `rgb(${this.season.leaf(hash(i, 6) * 0.7).map((x) => Math.round(x * d))})`;
-        ctx.beginPath();
-        ctx.arc(c.x - r * (1 - f) * 0.4, c.y - r * (1 - f) * 0.4, r * f, 0, 7);
-        ctx.fill();
-      }
-    }
+    for (const p of Tunnel.strip(u.top, 50)) ctx.lineTo(p.x, p.y);
+    const [a, b] = u.top.slice(-2);
+    const end = add(b, scale(normalize(subtract(b, a)), 60));
+    ctx.rect(end.x - 60, end.y - 60, 120, 120);
+    ctx.clip();
+    grass();
+    ctx.restore();
+    TunnelRenderer.portal(ctx, u.ramp, 46, this.raised, eye);
   }
 
   #block(ctx, eye, base, height, wall, roof, name) {

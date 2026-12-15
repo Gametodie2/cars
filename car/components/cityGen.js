@@ -905,7 +905,7 @@ class CityGen {
         }
       }
     });
-    // or to another town: into a tunnel in a hill, far out in the fields
+    // or to another town: into a tunnel, far out in the fields
     for (const a of gates.flat()) {
       for (const far of [3000, 2300]) {
         for (const side of [0, -1200, 1200]) {

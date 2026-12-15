@@ -69,8 +69,8 @@ class Scenery {
     const { points: all } = this.world.graph;
     for (const [a, b] of this.world.countrys || []) stamp(this.house, all[a], all[b], 620); // the land of the farms
     this.hill = new Uint8Array(size);
-    for (const { line } of this.world.tunnels) {
-      for (let i = 0; i < line.length - 1; i++) stamp(this.hill, line[i], line[i + 1], 330);
+    for (const { all: line } of this.world.tunnels) {
+      for (let i = 0; i < line.length - 1; i++) stamp(this.hill, line[i], line[i + 1], 240);
     }
     // two sweeps over the grid: steps to the nearest house or road
     const room = (this.room = new Float32Array(size).fill(1e6));
@@ -250,6 +250,12 @@ class Scenery {
 
   #findBridges() {
     const bridges = [];
+    const { points } = this.world.graph;
+    // how wide the bridge is, from the middle to the railing
+    const { wides = [], motorways = [], ramps = [], countrys = [] } = this.world;
+    const set = (list) => new Set(list.map(([a, b]) => points[a].x + "," + points[a].y + "," + points[b].x + "," + points[b].y));
+    const sizes = [[set(wides), 136], [set([...motorways, ...ramps]), 59], [set(countrys), 62]];
+    const halfOf = (s) => (sizes.find(([list]) => list.has([s.p1.x, s.p1.y, s.p2.x, s.p2.y].join())) || [0, 86])[1];
     for (const s of this.world.graph.segments) {
       for (let i = 0; i < this.river.length - 1; i++) {
         const hit = getIntersection(this.river[i], this.river[i + 1], s.p1, s.p2);
@@ -257,7 +263,7 @@ class Scenery {
         const dir = s.directionVector();
         const flow = normalize(subtract(this.river[i + 1], this.river[i]));
         const slant = Math.max(0.5, Math.abs(dir.x * flow.y - dir.y * flow.x)); // 1: straight across
-        bridges.push({ x: hit.x, y: hit.y, dir, half: Math.min(150, (Scenery.RIVER + 26) / slant) });
+        bridges.push({ side: halfOf(s), x: hit.x, y: hit.y, dir, half: Math.min(150, (Scenery.RIVER + 26) / slant) });
       }
     }
     return bridges;

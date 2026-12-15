@@ -210,7 +210,79 @@ class SceneryRenderer {
       ctx.moveTo(mid.x - along.x, mid.y - along.y);
       ctx.lineTo(mid.x + along.x, mid.y + along.y);
       ctx.stroke();
+      // the pillars in the water, and the stone where the bridge comes on land
+      const n = new Point(-b.dir.y, b.dir.x);
+      const half = b.side + 6;
+      const at = (u, v) => add(add(b, scale(b.dir, u)), scale(n, v));
+      for (const [u, w, c] of [[-b.half * 0.33, 15, "#7f7a70"], [b.half * 0.33, 15, "#7f7a70"], [-b.half + 4, 26, "#a39c8e"], [b.half - 4, 26, "#a39c8e"]]) {
+        const [p, q] = [at(u, -half - 9), at(u, half + 9)];
+        ctx.save();
+        ctx.lineCap = w < 20 ? "round" : "butt";
+        ctx.strokeStyle = c;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
+  }
+
+  /* over the cars: the railings of the bridges over the river, and on every other one two steel arches
+     with their cables */
+  drawParapets(ctx, near, eye, raised) {
+    this.scenery.bridges.forEach((b, k) => {
+      if (!near(b, 400)) return;
+      const n = new Point(-b.dir.y, b.dir.x);
+      const half = b.side;
+      const long = b.half + 34;
+      const at = (u, v, up = 0) => raised(add(add(b, scale(b.dir, u)), scale(n, v)), eye, up);
+      const line = (points, width, color) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        points.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.stroke();
+      };
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      const arch = b.side > 80;
+      const steel = ["#4f7f9c", "#8c3b34", "#5c6d62"][k % 3];
+      for (const s of [-1, 1]) {
+        line([at(-long, s * half), at(long, s * half)], 9, "#8f897d");
+        line([at(-long, s * half), at(long, s * half)], 6, "#cbc5b8");
+        const posts = [];
+        for (let u = -long; u <= long + 1; u += long / 7) posts.push(u);
+        ctx.strokeStyle = "#5b646d";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (const u of posts) {
+          const [p, q] = [at(u, s * half), at(u, s * half, 14)];
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x, q.y);
+        }
+        ctx.stroke();
+        line([at(-long, s * half, 14), at(long, s * half, 14)], 2.6, "#97a1aa");
+        if (!arch) continue;
+        const top = (u) => 84 * (1 - (u / long) ** 2);
+        const curve = Array.from({ length: 19 }, (_, i) => -long + (i * long) / 9);
+        ctx.strokeStyle = "rgba(225, 232, 238, 0.8)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (const u of curve) {
+          const [p, q] = [at(u, s * half, 4), at(u, s * half, top(u))];
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(q.x, q.y);
+        }
+        ctx.stroke();
+        line(curve.map((u) => at(u, s * half, top(u))), 9, "rgba(20, 28, 36, 0.45)");
+        line(curve.map((u) => at(u, s * half, top(u))), 7, steel);
+        line(curve.map((u) => at(u, s * half, top(u) + 2)), 2, "rgba(255, 255, 255, 0.4)");
+      }
+      // beams from one arch to the other
+      if (arch) for (const u of [-0.36, 0, 0.36]) line([at(u * long, -half, 84 * (1 - u * u)), at(u * long, half, 84 * (1 - u * u))], 4, steel);
+    });
   }
 
   // above everything: shadows of clouds, and birds

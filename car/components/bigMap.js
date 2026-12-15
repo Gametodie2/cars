@@ -171,7 +171,7 @@ class BigMap {
     for (const t of this.tunnels) {
       const hill = new Path2D();
       t.foot.forEach((p) => hill.lineTo(p.x, p.y));
-      ctx.fillStyle = "#8fa56c";
+      ctx.fillStyle = "#b5d79c";
       ctx.fill(hill);
       ctx.setLineDash([60, 50]);
       ctx.lineCap = "butt";

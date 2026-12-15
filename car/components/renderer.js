@@ -303,20 +303,24 @@ class TownRenderer {
     this.life.drawParked(ctx, near);
     if (this.heat) this.#drawHeat(ctx, near);
     this.tunnels.look(bestCar);
-    this.tunnels.drawInside(ctx, seen, (c) => this.#glow(c));
+    this.tunnels.drawInside(ctx, seen, (c) => this.#glow(c), eye, this.daylight.shadow);
+    if (railway) this.rails.drawCutting(ctx, railway, near, eye, this.daylight.shadow);
     if (route) this.trucks.drawRoute(ctx, bestCar);
     for (const m of visible.markings) if (m.lamp || !this.flat) m.marking.draw(ctx);
     if (this.game) this.game.drawUnder(ctx);
     this.#drawShadows(ctx, visible);
     if (this.quality.shadows) this.sites.drawShadows(ctx, near, this.daylight.shadow);
     if (this.quality.shadows) this.farms.drawShadows(ctx, near, this.world.energy);
-    this.tunnels.drawShadows(ctx, seen, this.daylight.shadow);
     const tiny = zoom / dpr > 2.4; // from this far away people are a few pixels: no arms and legs
     for (const p of visible.people) p.draw(ctx, tiny);
     if (senses) this.#drawSenses(ctx, bestCar);
     else this.#drawMark(ctx, bestCar);
     for (const c of visible.cars) if (!c.above) this.#drawCar(ctx, c);
     if (railway) this.rails.drawTrains(ctx, railway, near);
+    const grass = () => this.grassLayer.draw(ctx, sharp, "" + detail, now);
+    this.tunnels.drawTops(ctx, seen, eye, grass);
+    if (railway) this.rails.drawTop(ctx, railway, near, eye, grass);
+    this.scenery.drawParapets(ctx, near, eye, TownRenderer.#raised);
     this.motorway.drawBridges(ctx, near);
     for (const c of visible.cars) if (c.above) this.#drawCar(ctx, c);
     for (const m of visible.markings) if (m.marking.drawAbove) m.marking.drawAbove(ctx);
@@ -329,7 +333,6 @@ class TownRenderer {
     this.farms.drawTall(ctx, near, eye, this.world.energy);
     if (railway) this.rails.drawStations(ctx, railway, near, eye);
     this.#drawLampPosts(ctx, visible.lamps, eye);
-    this.tunnels.drawHills(ctx, seen, eye, !detail);
     for (const i of items) {
       if (i.site && i.site.phase.i < 3) this.sites.drawBuilding(ctx, i.site, eye);
       else if (i.house) this.#drawHouse(ctx, i, eye);
@@ -1152,6 +1155,13 @@ class TownRenderer {
     g.globalCompositeOperation = "source-over";
     g.globalAlpha = dark * 0.85;
     g.fillStyle = sky;
+    // (nor do headlights shine on the grass over a tunnel)
+    for (const t of this.tunnels.tunnels) {
+      if (t.lit > 0.3) continue;
+      g.beginPath();
+      TownRenderer.#outline(g, t.foot);
+      g.fill();
+    }
     for (const b of visible.items) {
       if (!b.house) continue;
       g.beginPath();
